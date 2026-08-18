@@ -46,6 +46,11 @@ func Collect(dir, base string) (*Branch, error) {
 }
 
 func collect(r runner, base string) (*Branch, error) {
+	// Surface "not a git repository" directly; resolveBase swallows the
+	// errors of its fallback chain and would mask it.
+	if _, err := r.run("rev-parse", "--git-dir"); err != nil {
+		return nil, err
+	}
 	baseRef := base
 	if baseRef == "" {
 		var err error
