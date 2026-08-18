@@ -1,0 +1,250 @@
+// Package annotate obtains the editorial layer for a collected branch: it
+// builds an adiff.v1 AnnotationRequest from the gitdiff model, invokes Claude
+// (claude -p, headless) behind a small Backend interface, parses the reply
+// with strict protojson, validates it against the request, and caches
+// validated results so unchanged diffs never spend a model call.
+//
+// Annotation failure is never fatal: after one retry, Run returns a nil
+// Walkthrough and the caller renders the walkthrough unannotated with a
+// warning banner.
+package annotate
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	adiffv1 "github.com/willfindlay/adiff/gen/adiff/v1"
+	"github.com/willfindlay/adiff/internal/gitdiff"
+)
+
+// promptSchemaVersion stamps prompts and cache entries. Bump it whenever the
+// prompt or the expected reply shape changes incompatibly; cached entries
+// from older versions then stop matching.
+const promptSchemaVersion = 1
+
+// DefaultTimeout bounds a single backend invocation when Options.Timeout is
+// unset. Generous on purpose: a large branch takes minutes to annotate.
+const DefaultTimeout = 5 * time.Minute
+
+// chunkThreshold is the total diff size in bytes above which the branch is
+// annotated per commit instead of in one request. Unexported var so tests can
+// lower it.
+var chunkThreshold = 200 << 10
+
+// Options configures Run.
+type Options struct {
+	// Model is passed through to `claude --model`. Empty means the CLI's
+	// default model.
+	Model string
+	// Timeout bounds each backend invocation. Zero means DefaultTimeout.
+	Timeout time.Duration
+	// Refresh skips all cache reads (writes still happen), forcing full
+	// re-annotation.
+	Refresh bool
+	// CacheDir overrides the cache location. Empty falls back to
+	// $ADIFF_CACHE_DIR, then os.UserCacheDir()/adiff.
+	CacheDir string
+	// Stderr receives progress and validation notes. Nil means os.Stderr.
+	Stderr io.Writer
+	// Binary is the claude executable name or path. Empty means "claude",
+	// resolved via PATH.
+	Binary string
+	// Backend overrides the claude CLI backend, for tests or alternative
+	// implementations.
+	Backend Backend
+}
+
+func (o *Options) applyDefaults() {
+	if o.Stderr == nil {
+		o.Stderr = os.Stderr
+	}
+	if o.Timeout <= 0 {
+		o.Timeout = DefaultTimeout
+	}
+	if o.Binary == "" {
+		o.Binary = "claude"
+	}
+	if o.Backend == nil {
+		o.Backend = &claudeBackend{binary: o.Binary, model: o.Model, timeout: o.Timeout}
+	}
+}
+
+// notef writes one prefixed note line to the configured stderr.
+func (o *Options) notef(format string, args ...any) {
+	fmt.Fprintf(o.Stderr, "adiff: "+format+"\n", args...)
+}
+
+// Run annotates the branch. It returns (nil, nil) when annotation failed
+// after the retry; the caller then renders unannotated with a warning banner.
+func Run(ctx context.Context, branch *gitdiff.Branch, opts Options) (*adiffv1.Walkthrough, error) {
+	opts.applyDefaults()
+	req := buildRequest(branch)
+	w, _ := annotateFull(ctx, req, &opts)
+	return w, nil
+}
+
+// annotateFull annotates the whole request: single-shot when it fits, per
+// commit plus a separate overview request when it exceeds chunkThreshold.
+// complete is false when any part failed after its retry.
+func annotateFull(ctx context.Context, req *adiffv1.AnnotationRequest, opts *Options) (w *adiffv1.Walkthrough, complete bool) {
+	if size := requestSize(req); size > chunkThreshold {
+		opts.notef("diff is %d bytes (over the %d-byte limit); annotating per-commit", size, chunkThreshold)
+		return annotatePerCommit(ctx, req, opts, nil)
+	}
+	w, err := callWithRetry(ctx, req, opts, kindFull)
+	if err != nil {
+		opts.notef("annotation failed after retry: %v; rendering unannotated", err)
+		return nil, false
+	}
+	return w, true
+}
+
+// annotatePerCommit annotates each commit lacking an entry in reuse (keyed by
+// commit index; the unstaged pseudo-commit is index -1), then requests the
+// branch overview, and assembles the Walkthrough. Both the size-based
+// chunking fallback and incremental cache reuse go through here, so the
+// overview is always regenerated on a partial cache hit.
+func annotatePerCommit(ctx context.Context, req *adiffv1.AnnotationRequest, opts *Options, reuse map[int]*adiffv1.CommitAnnotation) (*adiffv1.Walkthrough, bool) {
+	complete := true
+	out := &adiffv1.Walkthrough{}
+
+	for i, ci := range req.GetCommits() {
+		if ca := reuse[i]; ca != nil {
+			out.Commits = append(out.Commits, ca)
+			continue
+		}
+		sub := &adiffv1.AnnotationRequest{
+			Branch:  req.GetBranch(),
+			BaseRef: req.GetBaseRef(),
+			Commits: []*adiffv1.CommitInput{ci},
+		}
+		w, err := callWithRetry(ctx, sub, opts, kindCommit)
+		if err != nil {
+			opts.notef("annotation for commit %s failed after retry: %v; rendering it unannotated", ci.GetShortSha(), err)
+			complete = false
+			continue
+		}
+		if ca := findCommit(w, ci.GetShortSha()); ca != nil {
+			out.Commits = append(out.Commits, ca)
+		} else {
+			opts.notef("reply for commit %s contained no matching annotation; rendering it unannotated", ci.GetShortSha())
+			complete = false
+		}
+	}
+
+	if req.GetUnstaged() != nil {
+		if ca := reuse[-1]; ca != nil {
+			out.Unstaged = ca
+		} else {
+			sub := &adiffv1.AnnotationRequest{
+				Branch:   req.GetBranch(),
+				BaseRef:  req.GetBaseRef(),
+				Unstaged: req.GetUnstaged(),
+			}
+			w, err := callWithRetry(ctx, sub, opts, kindCommit)
+			switch {
+			case err != nil:
+				opts.notef("annotation for unstaged changes failed after retry: %v; rendering them unannotated", err)
+				complete = false
+			case w.GetUnstaged() != nil:
+				out.Unstaged = w.GetUnstaged()
+			default:
+				opts.notef("reply for unstaged changes contained no annotation; rendering them unannotated")
+				complete = false
+			}
+		}
+	}
+
+	ow, err := callWithRetry(ctx, overviewRequest(req), opts, kindOverview)
+	if err != nil {
+		opts.notef("branch overview annotation failed after retry: %v", err)
+		complete = false
+	} else {
+		out.Overview = ow.GetOverview()
+	}
+
+	if out.GetOverview() == "" && len(out.GetCommits()) == 0 && out.GetUnstaged() == nil {
+		return nil, false
+	}
+	return out, complete
+}
+
+// callWithRetry invokes the backend once and, on a reply that is not one
+// parseable Walkthrough JSON object (or on a backend error), retries once
+// with the error message appended to the prompt. Validation drops of
+// individual entries are the normal path and never trigger the retry.
+func callWithRetry(ctx context.Context, req *adiffv1.AnnotationRequest, opts *Options, kind promptKind) (*adiffv1.Walkthrough, error) {
+	w, err := invokeOnce(ctx, req, opts, kind, "")
+	if err == nil {
+		return w, nil
+	}
+	opts.notef("annotation attempt failed (%v); retrying once", err)
+	return invokeOnce(ctx, req, opts, kind, err.Error())
+}
+
+func invokeOnce(ctx context.Context, req *adiffv1.AnnotationRequest, opts *Options, kind promptKind, prevErr string) (*adiffv1.Walkthrough, error) {
+	prompt, err := buildPrompt(kind, req, prevErr)
+	if err != nil {
+		return nil, err
+	}
+	reply, err := opts.Backend.Complete(ctx, prompt)
+	if err != nil {
+		return nil, err
+	}
+	w, err := parseWalkthrough(reply)
+	if err != nil {
+		return nil, err
+	}
+	validate(w, req, opts)
+	return w, nil
+}
+
+// findCommit returns the walkthrough's annotation for the given short SHA.
+func findCommit(w *adiffv1.Walkthrough, shortSHA string) *adiffv1.CommitAnnotation {
+	for _, ca := range w.GetCommits() {
+		if ca.GetShortSha() == shortSHA {
+			return ca
+		}
+	}
+	return nil
+}
+
+// overviewRequest strips hunk content from the request, leaving commit
+// metadata only, so the overview call stays small even for branches that
+// tripped the size threshold.
+func overviewRequest(req *adiffv1.AnnotationRequest) *adiffv1.AnnotationRequest {
+	out, ok := proto.Clone(req).(*adiffv1.AnnotationRequest)
+	if !ok {
+		return req
+	}
+	for _, ci := range out.GetCommits() {
+		ci.Files = nil
+	}
+	if u := out.GetUnstaged(); u != nil {
+		u.Files = nil
+	}
+	return out
+}
+
+// requestSize is the total diff payload in bytes: the sum of all hunk
+// content lengths across commits and the unstaged section.
+func requestSize(req *adiffv1.AnnotationRequest) int {
+	total := 0
+	commits := req.GetCommits()
+	if req.GetUnstaged() != nil {
+		commits = append(commits[:len(commits):len(commits)], req.GetUnstaged())
+	}
+	for _, ci := range commits {
+		for _, fi := range ci.GetFiles() {
+			for _, h := range fi.GetHunks() {
+				total += len(h.GetContent())
+			}
+		}
+	}
+	return total
+}
