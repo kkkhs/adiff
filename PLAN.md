@@ -1,0 +1,323 @@
+# adiff: annotated diff CLI
+
+A Go CLI that renders a branch's changes as an editorialized, per-commit walkthrough in
+the terminal. Claude supplies the editorial layer (annotations, hunk split points, file
+treatments) through a well-defined protobuf API; adiff owns everything else: git data,
+diff parsing, syntax highlighting, and ANSI rendering. Running `adiff` with no arguments
+walks the current branch against its merge base with the default branch.
+
+This tool replaces an earlier attempt to do the same thing inside a Claude Code skill.
+Two approaches failed there: Claude Code strips ANSI escape codes from assistant text
+(anthropics/claude-code#16668, #30534), and replaying hunks through the Edit tool hid
+every diff behind collapsed tool-call blocks. A standalone CLI owns its terminal output,
+so neither problem applies.
+
+## Design principles
+
+1. **Complete by construction.** adiff parses and renders the real diff itself. Claude's
+   output is metadata only, keyed to hunks adiff already discovered. Claude cannot omit,
+   truncate, or alter diff content; the worst it can do is fail to annotate a hunk, which
+   still renders (with a visible "no annotation" marker). This is the core trust
+   property: the tool exists to help humans review LLM-generated code, so the LLM must
+   not be able to hide anything.
+2. **Fail loudly, degrade visibly.** If the Claude call fails or returns garbage after
+   one retry, render the full unannotated walkthrough anyway with a prominent warning
+   banner at the top. Never silently degrade; never die without output when the diff
+   itself is renderable.
+3. **Deterministic core, replaceable brain.** Everything except the annotation call is
+   pure and testable. The Claude backend sits behind a small interface so a different
+   backend (direct API, different model) can be swapped in later.
+
+## Product requirements
+
+These carry over design decisions already settled during the skill iterations. They are
+requirements, not suggestions.
+
+### Scope and ordering
+
+- Resolve the base like the sibling skills: no argument means detect the default branch
+  (`git symbolic-ref refs/remotes/origin/HEAD`, falling back to `origin/main` then
+  `origin/master`) and compute `git merge-base <base> HEAD`. The branch's commits are
+  exactly `merge_base..HEAD`.
+- A positional argument is an explicit base ref. (PR-number resolution via `gh` is a
+  follow-up, not v1.)
+- Commits render in chronological order, oldest first, numbered `1/N` through `N/N`.
+- Uncommitted work renders last as an "Unstaged" section (`git diff HEAD`, covering
+  staged and unstaged edits, plus untracked files). No commits at all is fine: the
+  output is then just the Unstaged section.
+- Every hunk of every commit renders. Generated files are the one exception: they get a
+  heading, a diffstat, the reason they're considered generated, and what caused them to
+  change, but no hunk content. Binary files get a heading and a one-line note.
+
+### Rendering (delta-style, validated during the skill work)
+
+- Modified-file hunk lines: the `+`/`-` marker alone is colored (green `\e[1;32m`, red
+  `\e[1;31m`), followed by two spaces of padding, then the line body syntax-highlighted
+  over a dark background (256-color `48;5;22` for additions, `48;5;52` for removals).
+  Context lines get three leading spaces (to stay column-aligned with the padded
+  markers) and plain syntax highlighting with no background. Hunk headers (`@@`) render
+  dim cyan. Line numbers in a dim gutter, old and new columns, like Claude Code's
+  native diff view.
+- Syntax highlighting via chroma (the Go pygments port), lexer inferred from filename,
+  with a dark-terminal default style. When laying a background under highlighted text,
+  re-assert the background after every SGR sequence the highlighter emits, and carry
+  fg/bg/attribute state across line boundaries so multi-line tokens (docstrings, block
+  comments) stay styled. Both of these were bugs found and fixed in the prototype;
+  don't rediscover them.
+- Annotations render in dim italics (`\e[2;3m`), wrapped to terminal width, placed
+  directly beneath the hunk (or hunk segment) they describe.
+- Brand-new files do not render as a wall of `+` lines: the file heading gets a green
+  `+` beside the filename and a `(new file)` note, and the body renders fully
+  syntax-highlighted with no markers and no background. Deleted files are symmetric: a
+  red `-` beside the filename, `(deleted)`, content dimmed.
+- Headings: a top-level title line (`Annotated diff: <branch> (<N> commits vs <base>)`),
+  a bold commit heading per commit (`Commit k/N -- <short-sha> <subject>`), a file
+  heading per file. Each commit also gets a short intent paragraph (from Claude)
+  rendered as normal-weight text before its files.
+- Long hunks are split into segments at the points Claude chooses (logical seams,
+  roughly every 35 lines), with the segment's annotation between them. adiff validates
+  split offsets fall inside the hunk and never mid-line; invalid splits are dropped
+  (the hunk renders whole) rather than guessed at.
+- Output goes through a pager when stdout is a TTY and the output exceeds one screen:
+  respect `$ADIFF_PAGER` then `$PAGER`, default `less -RFX` (the same convention git
+  uses). `--no-pager` disables. `--color=auto|always|never` with auto detecting TTY.
+
+### Editorial voice (encoded in the prompt, not in Go)
+
+- Annotations describe and connect; they do not judge. What the hunk does, why it is
+  necessary, what other hunks or commits it relates to (named by file or short SHA,
+  forward and backward). Trivial hunks get one short sentence.
+- Each commit gets an intent paragraph drawn from its message and diff, placing it in
+  the arc of the branch.
+- If a commit message claims something its diff does not do (or vice versa), the
+  commit paragraph notes the discrepancy. Mismatches are signal for reviewers of
+  LLM-generated work.
+- A branch-level overview paragraph opens the walkthrough.
+
+## Architecture
+
+```
+cmd/adiff/main.go        CLI entry: flags, orchestration
+internal/gitdiff/        git plumbing + unified-diff parsing into a typed model
+internal/annotate/       Claude invocation, protojson parsing, validation, retry
+internal/render/         ANSI walkthrough renderer (chroma, pager, wrapping)
+proto/adiff/v1/          annotations.proto (the Claude-facing API)
+gen/adiff/v1/            generated Go (protoc-gen-go via buf)
+```
+
+Data flow:
+
+```
+gitdiff.Collect()  -> Branch{Commits[]{Files[]{Hunks[]}}, Unstaged}
+annotate.Run(req)  -> adiffv1.Walkthrough (or nil + warning on failure)
+render.Write(out, branch, walkthrough, opts)
+```
+
+### Git layer (internal/gitdiff)
+
+Shell out to the `git` binary rather than using go-git: the skill logic already proved
+out the exact commands, go-git is a heavy dependency with known edge-case gaps, and
+adiff always runs where git exists. Commands used: `symbolic-ref`, `merge-base`,
+`log --reverse --format=...`, `show --format='' <sha>`, `diff HEAD`,
+`status --porcelain`, `show <sha>:<path>` (only if needed for context lines).
+
+Parse unified diff output into a typed model: file status (added, deleted, modified,
+renamed, binary) from the diff headers, hunks with old/new start lines and line lists
+(each line: origin marker, content). Detect generated files deterministically here:
+well-known lockfile names (package-lock.json, Cargo.lock, go.sum, poetry.lock, ...),
+`Code generated ... DO NOT EDIT` / `@generated` markers in content, vendored paths.
+Claude can additionally flag a file as generated via the API, but adiff's own detection
+does not depend on it.
+
+### Protobuf API (proto/adiff/v1/annotations.proto)
+
+The contract Claude programs against. Both directions are proto-defined: adiff builds an
+`AnnotationRequest`, serializes it to JSON (protojson), and embeds it in the prompt;
+Claude replies with a single JSON object that must parse as a `Walkthrough` via strict
+`protojson.Unmarshal`. Sketch (field-level docs in the real file; every message
+documented, since the .proto doubles as the API reference shown to Claude):
+
+```proto
+syntax = "proto3";
+package adiff.v1;
+
+message AnnotationRequest {
+  string branch = 1;
+  string base_ref = 2;
+  repeated CommitInput commits = 3;      // oldest first
+  UnstagedInput unstaged = 4;
+}
+
+message CommitInput {
+  string short_sha = 1;
+  string subject = 2;
+  string body = 3;
+  repeated FileInput files = 4;
+}
+
+message FileInput {
+  string path = 1;
+  FileStatus status = 2;                 // ADDED | DELETED | MODIFIED | RENAMED | BINARY
+  bool detected_generated = 3;
+  repeated HunkInput hunks = 4;          // numbered; content included verbatim
+}
+
+message HunkInput {
+  int32 index = 1;
+  string header = 2;                     // the @@ line
+  string content = 3;                    // full hunk text, unified format
+}
+
+message Walkthrough {
+  string overview = 1;                   // branch-level paragraph
+  repeated CommitAnnotation commits = 2;
+  CommitAnnotation unstaged = 3;
+}
+
+message CommitAnnotation {
+  string short_sha = 1;                  // must match a CommitInput ("" for unstaged)
+  string intent = 2;                     // the commit paragraph
+  string discrepancy = 3;                // non-empty only when message and diff disagree
+  repeated FileAnnotation files = 4;
+}
+
+message FileAnnotation {
+  string path = 1;
+  FileTreatment treatment = 2;           // RENDER | SKIP_GENERATED
+  string skip_reason = 3;                // required when SKIP_GENERATED
+  string note = 4;                       // optional whole-file annotation (new files)
+  repeated HunkAnnotation hunks = 5;
+}
+
+message HunkAnnotation {
+  int32 hunk_index = 1;                  // must match a HunkInput
+  repeated Segment segments = 2;         // in order, covering the hunk
+}
+
+message Segment {
+  int32 end_line = 1;                    // 1-based line offset into the hunk body where
+                                         // this segment ends; last segment may omit it
+  string annotation = 2;                 // dim-italic text rendered after the segment
+}
+```
+
+Validation in `internal/annotate`: unknown SHAs, paths, or hunk indexes are dropped
+with a stderr note; segment offsets are clamped to hunk bounds and must be increasing;
+a `SKIP_GENERATED` treatment on a file adiff did not detect as generated is honored
+only if `skip_reason` is non-empty (and always noted in output). Nothing Claude sends
+can remove a hunk from the rendered output.
+
+### Claude invocation (internal/annotate)
+
+v1 backend: shell out to `claude -p` (Claude Code headless), which reuses the user's
+existing subscription and auth. The prompt contains: a short role preamble, the
+editorial-voice rules from this plan, the protojson-rendered `AnnotationRequest`, the
+response contract ("reply with exactly one JSON object valid as adiff.v1.Walkthrough,
+no prose, no code fences"), and the .proto text itself as the schema reference. Use
+`--output-format json` and extract the result text; strip a stray code fence if one
+appears anyway.
+
+On unmarshal or validation failure, retry once with the error message appended to the
+prompt. On second failure, return nil and let main render unannotated with the warning
+banner. Configurable timeout (default generous, several minutes for large branches;
+the run is interactive but the user asked for this). `--model` passes through to
+`claude --model`. `--annotate=never` skips the call entirely (fast plain walkthrough,
+also the rendering-development workflow).
+
+### Running under an agent
+
+adiff will sometimes be run by Claude itself from inside a Claude Code session (the
+Bash tool, a skill, a script). Design for it explicitly:
+
+- `--annotate=auto|always|never`, default auto, mirroring `--color`: auto annotates
+  only when stdout is a TTY. A non-TTY consumer is a script or an agent that can read
+  the raw structure itself; spawning a nested `claude -p` there wastes a model call
+  and, under the Bash tool's default timeout, likely gets killed mid-run. When auto
+  skips, print one stderr line saying so and naming `--annotate=always` to force.
+- Color and pager already follow TTY detection, so agent-invoked runs get plain
+  uncolored, unpaged text.
+- Nested `claude -p` from within a session does work (child process, own auth), so
+  `--annotate=always` under an agent is allowed, just never the silent default.
+
+v1 sends the whole branch in one request so cross-commit references come out well.
+Guard: if the total diff exceeds a size threshold (~200KB), fall back to per-commit
+requests plus one overview request, and say so in a stderr note. The threshold and
+chunking details can be tuned later; the interface (`annotate.Backend`) should not
+assume single-shot.
+
+## Implementation plan (by commit)
+
+Follow COMMITTING.md conventions (conventional commits, one concern per commit, commit
+each unit as it lands). Tests get their own commits after the unit they cover. Check
+current library versions before adding dependencies (chroma, protobuf runtime, buf);
+do not trust remembered versions.
+
+1. `chore: scaffold module and build tooling`
+   `go mod init github.com/willfindlay/adiff`, `cmd/adiff/main.go` printing a stub,
+   Makefile with `build`, `test`, `lint` (golangci-lint), `fmt`, `generate` targets,
+   .gitignore, stdlib `flag` for CLI parsing (single command, few flags; cobra is not
+   needed). Flags wired but inert: `--base`, `--annotate`, `--model`, `--color`,
+   `--no-pager`.
+
+2. `feat(gitdiff): collect branch data and parse unified diffs`
+   `internal/gitdiff`: base resolution, merge-base, commit enumeration, `git show`
+   parsing into the typed model (files, statuses, hunks, renames, binary detection),
+   unstaged + untracked collection, deterministic generated-file detection. Pure
+   functions over command output; the git runner is an interface so tests can inject
+   canned output where a real repo is overkill.
+
+3. `test(gitdiff): fixture-repo and parser tests`
+   Table tests for the diff parser over captured `git show` output (committed as
+   testdata), plus an integration test that builds a throwaway repo in `t.TempDir()`
+   with real git commands (commits, a rename, a binary file, an untracked file) and
+   asserts the collected model. Set `GIT_CONFIG_GLOBAL=/dev/null` and explicit user
+   config in the fixture so host gitconfig cannot leak in.
+
+4. `feat(proto): define the adiff.v1 annotation API`
+   `proto/adiff/v1/annotations.proto` as sketched above, `buf.yaml` +
+   `buf.gen.yaml`, generated code committed under `gen/`. Every message and field
+   carries doc comments; the file is the schema reference embedded in the prompt, so
+   write the comments for Claude as much as for Go readers.
+
+5. `feat(render): ANSI walkthrough renderer`
+   `internal/render`: the full rendering spec from Product requirements. Takes the
+   gitdiff model plus an optional Walkthrough; annotations absent means the structure
+   still renders (this is also the `--annotate=never` path). Chroma for highlighting with
+   the background re-assertion and cross-line SGR state carry described above. Width
+   detection (`golang.org/x/term`), annotation wrapping, pager spawn, color mode.
+
+6. `test(render): golden-file rendering tests`
+   Golden ANSI outputs under `testdata/golden/` with an `-update` flag, covering:
+   modified hunks with splits, new file, deleted file, binary, generated skip, rename,
+   unstaged section, no-annotation fallback, `--color=never`. Goldens are bytes;
+   review them with `less -R` when updating.
+
+7. `feat(annotate): Claude backend with protojson contract`
+   `internal/annotate`: Backend interface, `claude -p` implementation, prompt
+   assembly (editorial rules + request JSON + proto text), strict protojson parse,
+   validation/clamping as specced, single retry with error feedback, size-based
+   chunking fallback, timeout, model passthrough.
+
+8. `test(annotate): stub-binary backend tests`
+   Tests inject a fake `claude` executable (a shell script written to `t.TempDir()`,
+   prepended to PATH) that replays canned responses: valid walkthrough, malformed
+   JSON then valid on retry, twice-invalid, references to unknown hunks. Assert
+   validation drops and warnings.
+
+9. `feat: wire the pipeline in main`
+   Orchestrate collect, annotate, render; the warning banner on annotation failure;
+   exit codes (0 with output, 1 on unusable repo state, distinct message when there is
+   nothing at all to show).
+
+10. `docs: README with usage and the API contract`
+    Usage, flag reference, how the protobuf contract works, annotation modes,
+    development workflow (`make generate`, goldens).
+
+## Follow-ups (explicitly not v1)
+
+- PR mode (`adiff 123` resolving base via `gh`), commit-range arguments.
+- Direct Anthropic API backend with structured outputs (remember: json_schema requests
+  400 unless `additionalProperties: false` is set on every nested object).
+- Per-commit parallel annotation for very large branches.
+- Retiring or thinning the `/annotated-diff` Claude Code skill to shell out to adiff.
+- Side-by-side layout, word-level intra-line diff highlighting.

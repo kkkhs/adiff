@@ -1,0 +1,19 @@
+# Decisions
+
+One line per judgment call: what was decided, why, what was rejected.
+
+- 2026-08-18: Commit directly on main. Local-only repo with no remote; a PR branch flow
+  has nothing to merge into. Revisit when a GitHub remote exists.
+- 2026-08-18: User instructed autonomous end-to-end orchestration ("set up the remaining
+  scaffolding you need. then orchestrate the full implementation of the plan"), so the
+  work breakdown is recorded in PROGRESS.md rather than pre-approved interactively.
+- 2026-08-18: The `buf` on PATH is a docker-wrapped work shell function (isovalent
+  builder image). Rejected using it; buf runs pinned via `go run
+  github.com/bufbuild/buf/cmd/buf@v1.72.0` from the Makefile, protoc-gen-go pinned the
+  same way in buf.gen.yaml, keeping the module graph free of buf's dependencies.
+- 2026-08-18: Dependency versions verified against proxy.golang.org today, not memory:
+  chroma/v2 v2.27.0, google.golang.org/protobuf v1.36.12, golang.org/x/term v0.45.0,
+  buf v1.72.0.
+- 2026-08-18: Base ref is a positional argument only; no separate --base flag. The
+  plan's product requirements specify a positional arg while the commit list mentions a
+  --base flag; one knob avoids duplicate configuration. Rejected supporting both.
