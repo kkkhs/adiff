@@ -129,6 +129,21 @@ invocations, ADIFF_CACHE_DIR in scratch):
 Post-review fix: Collect outside any git repo now fails with git's own
 "not a git repository" message (red test 136e1f5, fix 6cc895e).
 
+### Final live acceptance (orchestrator, 2026-08-18)
+
+Dogfood run on this repo with the real claude CLI: `adiff --annotate=always
+--no-pager --color=never 7ee637b`.
+
+- First attempt hit a genuine Anthropic 529 Overloaded on both tries and
+  exercised the failure path for real: retry note on stderr, then the complete
+  318-line walkthrough under "WARNING: annotation failed; the diff below is
+  complete but unannotated.", exit 0.
+- Retry succeeded: exit 0, 508 lines, no banner, branch overview correctly
+  describing the wiring/README/red-green-fix arc with SHAs cross-referenced,
+  zero "(no annotation)" markers.
+- Immediate re-run: "adiff: replaying cached annotations; pass --refresh to
+  re-annotate" on stderr, byte-identical output, no model call.
+
 ### Tasks 2+3 review note
 
 Orchestrator review found one bug in the agent's delivery: untracked files
