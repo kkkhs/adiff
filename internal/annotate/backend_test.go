@@ -78,14 +78,14 @@ func TestRetryOnMalformedReply(t *testing.T) {
 		t.Fatal("expected parse error for fixture")
 	}
 	second := s.prompt(2)
-	if !strings.Contains(second, "previous reply was rejected") {
-		t.Error("retry prompt missing rejection preamble")
+	if !strings.Contains(second, "previous reply did not parse") {
+		t.Error("retry prompt missing repair preamble")
 	}
 	if !strings.Contains(second, parseErr.Error()) {
 		t.Errorf("retry prompt missing first error %q", parseErr.Error())
 	}
-	if !strings.Contains(stderr.String(), "retrying once") {
-		t.Errorf("stderr missing retry note: %q", stderr.String())
+	if !strings.Contains(stderr.String(), "repairing the malformed reply") {
+		t.Errorf("stderr missing repair note: %q", stderr.String())
 	}
 }
 

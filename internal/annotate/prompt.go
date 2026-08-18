@@ -50,8 +50,8 @@ increasing; the last segment may omit end_line.`
 
 // buildPrompt assembles the full prompt: role preamble, editorial rules, the
 // task instruction for kind, the protojson request, the response contract,
-// the .proto schema text, and (on retry) the previous attempt's error.
-func buildPrompt(kind promptKind, req *adiffv1.AnnotationRequest, prevErr string) (string, error) {
+// and the .proto schema text.
+func buildPrompt(kind promptKind, req *adiffv1.AnnotationRequest) (string, error) {
 	reqJSON, err := stableJSON(req)
 	if err != nil {
 		return "", fmt.Errorf("marshaling annotation request: %w", err)
@@ -84,13 +84,33 @@ func buildPrompt(kind promptKind, req *adiffv1.AnnotationRequest, prevErr string
 	b.WriteString(responseContract)
 	b.WriteString("\n\nSchema reference (adiff/v1/annotations.proto):\n")
 	b.WriteString(proto.AnnotationsProto)
-
-	if prevErr != "" {
-		b.WriteString("\n\nYour previous reply was rejected with this error:\n")
-		b.WriteString(prevErr)
-		b.WriteString("\nReply again with exactly one JSON object valid as adiff.v1.Walkthrough.")
-	}
 	return b.String(), nil
+}
+
+// buildRepairPrompt assembles the cheap retry prompt for a reply that failed
+// strict parsing. The diff did not change and the editorial work is already
+// done, only the serialization is broken, so the prompt carries just the
+// broken reply verbatim, the parse error, the response contract, and the
+// schema: no AnnotationRequest and no diff content. The retry's input cost
+// is then the reply plus the schema instead of the whole diff.
+func buildRepairPrompt(brokenReply, parseErr string) string {
+	var b strings.Builder
+	b.WriteString("You are the annotation engine for adiff. You already produced the\n")
+	b.WriteString("annotations for this request, but your previous reply did not parse as a\n")
+	b.WriteString("single adiff.v1.Walkthrough JSON object.\n\n")
+	b.WriteString("Your previous reply, verbatim, between the markers:\n")
+	b.WriteString("--- BEGIN BROKEN REPLY ---\n")
+	b.WriteString(brokenReply)
+	b.WriteString("\n--- END BROKEN REPLY ---\n\n")
+	b.WriteString("It was rejected with this parse error:\n")
+	b.WriteString(parseErr)
+	b.WriteString("\n\nReturn the same annotations as one corrected JSON object, fixing only the\n")
+	b.WriteString("serialization. Do not invent new content; do not add, remove, or reword\n")
+	b.WriteString("any annotation.\n\n")
+	b.WriteString(responseContract)
+	b.WriteString("\n\nSchema reference (adiff/v1/annotations.proto):\n")
+	b.WriteString(proto.AnnotationsProto)
+	return b.String()
 }
 
 // stableJSON renders a message with protojson and compacts the result.

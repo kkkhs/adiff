@@ -223,37 +223,55 @@ func annotatePerCommit(ctx context.Context, req *adiffv1.AnnotationRequest, opts
 	return out, complete
 }
 
-// callWithRetry invokes the backend once and, on a reply that is not one
-// parseable Walkthrough JSON object (or on a backend error), retries once
-// with the error message appended to the prompt. Validation drops of
-// individual entries are the normal path and never trigger the retry.
+// callWithRetry invokes the backend once and, on failure, retries once. The
+// retry's shape depends on what failed. A backend failure (process error,
+// timeout, error envelope) produced no reply to salvage, so the same prompt
+// is re-sent. A parse failure means the editorial work is already done and
+// only the serialization is broken, so the retry sends a cheap repair prompt
+// carrying just the broken reply, the parse error, and the schema, never the
+// request again. Validation drops of individual entries are the normal path
+// and never trigger the retry.
 func callWithRetry(ctx context.Context, req *adiffv1.AnnotationRequest, opts *Options, kind promptKind) (*adiffv1.Walkthrough, error) {
-	w, err := invokeOnce(ctx, req, opts, kind, "")
-	if err == nil {
-		return w, nil
-	}
-	opts.notef("annotation attempt failed (%v); retrying once", err)
-	return invokeOnce(ctx, req, opts, kind, err.Error())
-}
-
-func invokeOnce(ctx context.Context, req *adiffv1.AnnotationRequest, opts *Options, kind promptKind, prevErr string) (*adiffv1.Walkthrough, error) {
-	prompt, err := buildPrompt(kind, req, prevErr)
+	prompt, err := buildPrompt(kind, req)
 	if err != nil {
 		return nil, err
 	}
+	w, res, err := attempt(ctx, req, opts, prompt)
+	if err == nil {
+		return w, nil
+	}
+	retry := prompt
+	if res.Text != "" {
+		// The backend answered but the reply did not parse; ask for a
+		// repaired serialization instead of paying for the whole diff again.
+		opts.notef("annotation reply did not parse (%v); repairing the malformed reply instead of resending the request", err)
+		retry = buildRepairPrompt(res.Text, err.Error())
+	} else {
+		// The call produced nothing; re-sending the request is the only option.
+		opts.notef("annotation attempt failed (%v); retrying once", err)
+	}
+	w, _, err = attempt(ctx, req, opts, retry)
+	return w, err
+}
+
+// attempt performs one backend call for an assembled prompt, accounts for
+// it, and strictly parses and validates the reply. The Result comes back
+// even on error so the caller can tell a parse failure (non-empty Text) from
+// a backend failure (nothing to repair).
+func attempt(ctx context.Context, req *adiffv1.AnnotationRequest, opts *Options, prompt string) (*adiffv1.Walkthrough, Result, error) {
 	res, err := opts.Backend.Complete(ctx, prompt)
 	// Every backend invocation counts toward the cost summary, failures and
 	// retries included: a failed call may still have been paid for.
 	opts.prog.recordCall(res.CostUSD)
 	if err != nil {
-		return nil, err
+		return nil, res, err
 	}
 	w, err := parseWalkthrough(res.Text)
 	if err != nil {
-		return nil, err
+		return nil, res, err
 	}
 	validate(w, req, opts)
-	return w, nil
+	return w, res, nil
 }
 
 // findCommit returns the walkthrough's annotation for the given short SHA.
