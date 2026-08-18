@@ -9,6 +9,28 @@ metadata keyed to hunks adiff already discovered, so nothing the model sends can
 truncate, or alter diff content. The tool exists to help humans review LLM-generated
 code, and that trust property is the point.
 
+![An annotated walkthrough of four adiff commits: a branch overview referencing
+commit SHAs, an intent paragraph, and syntax-highlighted hunks with line-number
+gutters](docs/img/walkthrough.png)
+
+## Examples
+
+All of these are real adiff output over this repository's own history.
+
+Changed words within modified lines get a brighter background, delta-style; here
+the word-level highlighting feature's own commit annotates itself, with segment
+annotations in dim italics beneath the hunks they describe:
+
+![Word-level intra-line highlighting on the commit that introduced it, with
+annotations beneath each hunk segment](docs/img/word-level.png)
+
+PR mode walks a pull request without touching your worktree; this is
+`adiff pr 1353` against a real upstream PR, splitting a long hunk at logical
+seams with an annotation per segment:
+
+![An annotated pull request walkthrough with segment-split hunks and word-level
+emphasis on changed regex tokens](docs/img/pr-mode.png)
+
 ## Install
 
 ```
