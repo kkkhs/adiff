@@ -10,12 +10,12 @@ gates (build, test, lint) and pasted the evidence below.
 - [x] 2. feat(gitdiff): collect branch data and parse unified diffs (5d6beb0)
 - [x] 3. test(gitdiff): fixture-repo and parser tests (70dfd9b)
 - [x] 4. feat(proto): define the adiff.v1 annotation API (e1f6632)
-- [ ] 5. feat(render): ANSI walkthrough renderer
-- [ ] 6. test(render): golden-file rendering tests
-- [ ] 7. feat(annotate): Claude backend with protojson contract
-- [ ] 8. test(annotate): stub-binary backend tests
-- [ ] 9. feat(annotate): annotation cache with incremental reuse
-- [ ] 10. test(annotate): cache behavior tests
+- [x] 5. feat(render): ANSI walkthrough renderer (1494a1c)
+- [x] 6. test(render): golden-file rendering tests (708ef44)
+- [x] 7. feat(annotate): Claude backend with protojson contract (4dbaefb)
+- [x] 8. test(annotate): stub-binary backend tests (9bd0ca0)
+- [x] 9. feat(annotate): annotation cache with incremental reuse (c06c3e5)
+- [x] 10. test(annotate): cache behavior tests (3f364a2)
 - [ ] 11. feat: wire the pipeline in main
 - [ ] 12. docs: README with usage and the API contract
 
@@ -74,6 +74,40 @@ BUILD_OK
 $ golangci-lint run ./...
 0 issues.  lint=0
 ```
+
+### Tasks 5+6: render (verified by orchestrator 2026-08-18)
+
+```
+$ go test -race -count=1 ./internal/render/...
+ok  	github.com/willfindlay/adiff/internal/render	1.187s
+$ gofmt -l internal/render        (empty)
+$ golangci-lint run ./internal/render/...   0 issues.
+$ go build ./...                  BUILD_OK
+```
+
+Spec escape codes counted in the color golden with fixed-string grep:
+1;32m x12, 1;31m x4, 2;3m x6, 2;36m x4, 0;48;5;22 x11, 0;48;5;52 x3; the
+plain golden contains zero escape bytes. Negative test: one byte appended
+to full_color.golden made the suite fail (exit 1); restored, green.
+
+### Tasks 7-10: annotate + cache (verified by orchestrator 2026-08-18)
+
+```
+$ go test -race -count=1 ./internal/annotate/...
+ok  	github.com/willfindlay/adiff/internal/annotate	1.139s
+$ gofmt -l internal/annotate proto   (empty)
+$ golangci-lint run ./internal/annotate/... ./proto/...   0 issues.
+$ env PATH=/usr/bin:/bin:/usr/sbin go test -race -count=1 ./internal/annotate/...
+ok  (claude absent from PATH: no test can reach the real binary)
+$ go test -race -count=1 ./...    all packages ok
+```
+
+Intermediate history states verified: the unit-8 commit (cache-free
+annotate.go, no cache files) builds and tests green in a detached worktree.
+claude -p envelope shape verified empirically by the agent (two trivial
+calls): {"type":"result","subtype":"success","is_error":false,"result":...}.
+
+### Tasks 2+3 review note
 
 Orchestrator review found one bug in the agent's delivery: untracked files
 were read relative to the invocation directory, but git status paths are

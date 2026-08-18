@@ -33,6 +33,18 @@ One line per judgment call: what was decided, why, what was rejected.
   added/deleted/renamed, and annotate can map the flag to the proto BINARY status.
 - 2026-08-18: `git show <sha>:<path>` from the spec's command list went unused; the
   parsed diff already carries everything downstream layers need.
+- 2026-08-18: annotate.Backend takes an assembled prompt rather than a request, so
+  the retry can append the previous error and the full/per-commit/overview prompt
+  variants share one implementation. Prompts go in on stdin to dodge argv limits.
+- 2026-08-18: Per-commit cache keys hash the commit's SHA-less CommitInput (message
+  included) rather than raw patch bytes alone: a rebase without content change still
+  hits, while rewording re-annotates since intent draws on the message.
+- 2026-08-18: SKIP_GENERATED without a skip_reason on an undetected file is
+  downgraded to RENDER (annotation kept) instead of dropping the file annotation:
+  the least destructive reading of the spec rule.
+- 2026-08-18: Renderer emits ANSI directly from chroma tokens (no chroma formatter),
+  style monokai as the dark default; pager runs the configured command via sh -c,
+  matching git's convention.
 - 2026-08-18: Base ref is a positional argument only; no separate --base flag. The
   plan's product requirements specify a positional arg while the commit list mentions a
   --base flag; one knob avoids duplicate configuration. Rejected supporting both.
