@@ -51,6 +51,13 @@ Makefile, cmd/adiff/main.go.
 - Wave 4 (orchestrator or agent E): task 11 wiring in cmd/adiff, task 12 README, then
   end-to-end acceptance.
 
+## Published
+
+v0.1.0 tagged at 11ac2a3 and released 2026-08-18:
+https://github.com/willfindlay/adiff/releases/tag/v0.1.0. Verified post-release:
+`go install github.com/willfindlay/adiff/cmd/adiff@v0.1.0` into a fresh GOBIN
+downloads, builds, and renders; proxy.golang.org serves v0.1.0 as @latest.
+
 ## Acceptance evidence
 
 (appended verbatim per task as it is verified)
