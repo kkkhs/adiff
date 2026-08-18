@@ -21,10 +21,10 @@ gates (build, test, lint) and pasted the evidence below.
 
 Pre-release additions (2026-08-18):
 
-- [ ] 13. feat(annotate): progress display and cost reporting
-- [ ] 14. test(annotate): progress and cost tests
-- [ ] 15. feat(gitdiff): collect explicit ranges
-- [ ] 16. test(gitdiff): range collection tests
+- [x] 13. feat(annotate): progress display and cost reporting (b8a2887)
+- [x] 14. test(annotate): progress and cost tests (3009a41)
+- [x] 15. feat(gitdiff): collect explicit ranges (cb87bb1)
+- [x] 16. test(gitdiff): range collection tests (ca6d01e)
 - [ ] 17. feat(pr): resolve pull requests via gh
 - [ ] 18. test(pr): stub-gh resolution tests
 - [ ] 19. feat: wire pr mode, model env, and annotation reporting in main
@@ -158,6 +158,22 @@ Dogfood run on this repo with the real claude CLI: `adiff --annotate=always
   zero "(no annotation)" markers.
 - Immediate re-run: "adiff: replaying cached annotations; pass --refresh to
   re-annotate" on stderr, byte-identical output, no model call.
+
+### Tasks 13-16: progress/cost + range collection (verified 2026-08-18)
+
+```
+$ go test -race -count=1 ./internal/annotate/...   ok  test=0
+$ go test -race -count=1 ./internal/gitdiff/...    ok  test=0
+$ gofmt -l internal/annotate internal/gitdiff      (empty)
+$ golangci-lint run (both packages)                0 issues.
+$ go build ./...                                   exit 0
+```
+
+Orchestrator review confirmed: spinner writes are mutex-guarded with
+erase-before-note; every backend call records cost including paid failures
+(envelope parsed but is_error); Collect's git invocations are byte-identical
+after the collectCommits head parameter refactor; CollectRange never touches
+HEAD or the worktree.
 
 ### Tasks 2+3 review note
 
