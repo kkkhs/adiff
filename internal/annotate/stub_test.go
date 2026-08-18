@@ -117,14 +117,26 @@ func (s *stub) prompt(n int) string {
 	return string(raw)
 }
 
+// stubCallCost is the total_cost_usd every envelope() fixture carries, so
+// any test can predict a run's summed cost from its call count.
+const stubCallCost = 0.01
+
 // envelope wraps reply text in the claude --output-format json result
-// envelope, matching the shape the real CLI emits.
+// envelope, matching the shape the real CLI emits, with stubCallCost as the
+// call's cost.
 func envelope(result string) string {
+	return envelopeWithCost(result, stubCallCost)
+}
+
+// envelopeWithCost is envelope with an explicit total_cost_usd, for tests
+// that assert cost summing across calls.
+func envelopeWithCost(result string, costUSD float64) string {
 	raw, err := json.Marshal(map[string]any{
-		"type":     "result",
-		"subtype":  "success",
-		"is_error": false,
-		"result":   result,
+		"type":           "result",
+		"subtype":        "success",
+		"is_error":       false,
+		"result":         result,
+		"total_cost_usd": costUSD,
 	})
 	if err != nil {
 		panic(err)
