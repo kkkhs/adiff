@@ -1,0 +1,103 @@
+// Package gitdiff collects a branch's changes from git and parses them into a
+// typed model. It shells out to the git binary; nothing here talks to the
+// network or imports outside the stdlib.
+package gitdiff
+
+// Branch is the full collected model for one adiff run: every commit between
+// the merge base and HEAD (oldest first), plus uncommitted work.
+type Branch struct {
+	// Name is the current branch name (`git rev-parse --abbrev-ref HEAD`).
+	Name string
+	// BaseRef is the resolved base ref the branch is compared against,
+	// e.g. "origin/main" or whatever the caller passed explicitly.
+	BaseRef string
+	// Commits are the commits in merge_base..HEAD, oldest first.
+	Commits []Commit
+	// Unstaged holds uncommitted work: staged and unstaged edits to tracked
+	// files (git diff HEAD) followed by untracked files represented as
+	// added files. Empty when the worktree is clean.
+	Unstaged []File
+}
+
+// Commit is one commit and its parsed diff.
+type Commit struct {
+	// ShortSHA is the abbreviated commit hash (%h).
+	ShortSHA string
+	// Subject is the first line of the commit message (%s).
+	Subject string
+	// Body is the rest of the commit message (%b), trailing newline trimmed.
+	Body string
+	// Files are the files the commit touches, in git's diff order.
+	Files []File
+}
+
+// FileStatus classifies how a file changed.
+type FileStatus int
+
+// File statuses, from the diff extended headers.
+const (
+	StatusModified FileStatus = iota
+	StatusAdded
+	StatusDeleted
+	StatusRenamed
+)
+
+// String returns the lowercase status name.
+func (s FileStatus) String() string {
+	switch s {
+	case StatusAdded:
+		return "added"
+	case StatusDeleted:
+		return "deleted"
+	case StatusRenamed:
+		return "renamed"
+	default:
+		return "modified"
+	}
+}
+
+// File is one file's change within a commit or the unstaged section.
+type File struct {
+	// Path is the file's current path (the old path for deletions).
+	Path string
+	// OldPath is the pre-change path. It differs from Path only for
+	// renames; otherwise it equals Path.
+	OldPath string
+	// Status is the change classification.
+	Status FileStatus
+	// Binary is true when git reported binary content ("Binary files ...
+	// differ" or a "GIT binary patch"). Binary files carry no hunks.
+	Binary bool
+	// Generated is true when adiff's deterministic detection classified
+	// the file as generated (lockfile name, generated-code marker, or
+	// vendored path).
+	Generated bool
+	// GeneratedReason says why Generated is true, empty otherwise.
+	GeneratedReason string
+	// Hunks are the file's hunks in order.
+	Hunks []Hunk
+}
+
+// Hunk is one @@-delimited hunk.
+type Hunk struct {
+	// Header is the full @@ line, verbatim.
+	Header string
+	// OldStart and OldLines are the old-file range from the header.
+	OldStart, OldLines int
+	// NewStart and NewLines are the new-file range from the header.
+	NewStart, NewLines int
+	// Lines are the hunk body lines in order.
+	Lines []Line
+	// Content is the hunk body verbatim (everything after the header
+	// line), in unified format, ending with a newline.
+	Content string
+}
+
+// Line is one line of a hunk body.
+type Line struct {
+	// Origin is the unified-diff marker: ' ' (context), '+' (addition),
+	// '-' (removal), or '\\' ("\ No newline at end of file").
+	Origin byte
+	// Content is the line's text after the marker, without the newline.
+	Content string
+}
