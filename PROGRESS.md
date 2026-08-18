@@ -66,6 +66,13 @@ Makefile, cmd/adiff/main.go.
 
 ## Published
 
+v0.2.0 tagged and released 2026-08-18 with word-level intra-line highlighting,
+commit-range arguments, parallel per-commit annotation (--jobs), and a README
+example gallery generated from live annotated runs on this repo's own history
+(hero: the wiring arc with 4 commits replayed from cache; word-level: the
+feature's own commit; PR mode: chroma#1353). Total example generation cost
+$1.16 notional across three claude calls.
+
 v0.1.0 tagged at 11ac2a3 and released 2026-08-18:
 https://github.com/willfindlay/adiff/releases/tag/v0.1.0. Verified post-release:
 `go install github.com/willfindlay/adiff/cmd/adiff@v0.1.0` into a fresh GOBIN
