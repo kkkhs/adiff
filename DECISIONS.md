@@ -14,6 +14,10 @@ One line per judgment call: what was decided, why, what was rejected.
 - 2026-08-18: Dependency versions verified against proxy.golang.org today, not memory:
   chroma/v2 v2.27.0, google.golang.org/protobuf v1.36.12, golang.org/x/term v0.45.0,
   buf v1.72.0.
+- 2026-08-18: Annotation caching (exact-match walkthrough replay plus incremental
+  per-commit reuse) added to v1 scope at the user's request, user chose "both in v1".
+  Bypass flag named --refresh, not --force, because --force reads as forcing
+  annotation on, which --annotate=always already means.
 - 2026-08-18: Base ref is a positional argument only; no separate --base flag. The
   plan's product requirements specify a positional arg while the commit list mentions a
   --base flag; one knob avoids duplicate configuration. Rejected supporting both.

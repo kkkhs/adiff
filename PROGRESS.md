@@ -14,8 +14,10 @@ gates (build, test, lint) and pasted the evidence below.
 - [ ] 6. test(render): golden-file rendering tests
 - [ ] 7. feat(annotate): Claude backend with protojson contract
 - [ ] 8. test(annotate): stub-binary backend tests
-- [ ] 9. feat: wire the pipeline in main
-- [ ] 10. docs: README with usage and the API contract
+- [ ] 9. feat(annotate): annotation cache with incremental reuse
+- [ ] 10. test(annotate): cache behavior tests
+- [ ] 11. feat: wire the pipeline in main
+- [ ] 12. docs: README with usage and the API contract
 
 ## Delegation plan
 
@@ -28,8 +30,8 @@ Makefile, cmd/adiff/main.go.
   go.mod).
 - Wave 3 (parallel, after wave 2 lands): agent C owns internal/render + testdata/golden
   (tasks 5+6, adds chroma and x/term to go.mod before D starts); agent D owns
-  internal/annotate (tasks 7+8, no go.mod writes).
-- Wave 4 (orchestrator or agent E): task 9 wiring in cmd/adiff, task 10 README, then
+  internal/annotate (tasks 7-10, no go.mod writes).
+- Wave 4 (orchestrator or agent E): task 11 wiring in cmd/adiff, task 12 README, then
   end-to-end acceptance.
 
 ## Acceptance evidence

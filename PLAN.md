@@ -245,6 +245,31 @@ requests plus one overview request, and say so in a stderr note. The threshold a
 chunking details can be tuned later; the interface (`annotate.Backend`) should not
 assume single-shot.
 
+### Annotation cache (internal/annotate)
+
+Annotation output is cached so re-running adiff on an unchanged diff never spends a
+model call, and extending a branch only pays for what changed. Added to v1 scope with
+user approval on 2026-08-18.
+
+- Location: `os.UserCacheDir()/adiff/`, overridable with `$ADIFF_CACHE_DIR`. Cache
+  writes are best-effort: a failed write is a stderr note, never fatal.
+- Exact match: the key is a SHA-256 over the protojson `AnnotationRequest`, the model,
+  and a prompt-schema version constant; the value is the validated `Walkthrough`
+  JSON. A hit replays the walkthrough with no Claude call and one stderr note naming
+  `--refresh`.
+- Incremental reuse: alongside the whole-run entry, each validated `CommitAnnotation`
+  is cached keyed by a content hash of its commit's patch bytes (not the SHA, so an
+  unmodified commit survives rebase). When some commits hit and some miss, only the
+  misses are annotated, through the same per-commit request path the size-based
+  chunking uses, and the branch overview is always regenerated on a partial hit so it
+  reflects the whole branch. Cached annotations keep whatever cross-commit references
+  they were written with; they are not rewritten to mention newer commits.
+- The unstaged section is reused only when its diff bytes hash identically; otherwise
+  it alone is re-annotated.
+- `--refresh` skips all cache reads (writes still happen), forcing full
+  re-annotation. Entries carry the prompt-schema version, so bumping it invalidates
+  stale entries; entries older than 30 days are pruned opportunistically on write.
+
 ## Implementation plan (by commit)
 
 Follow COMMITTING.md conventions (conventional commits, one concern per commit, commit
@@ -304,13 +329,23 @@ do not trust remembered versions.
    JSON then valid on retry, twice-invalid, references to unknown hunks. Assert
    validation drops and warnings.
 
-9. `feat: wire the pipeline in main`
-   Orchestrate collect, annotate, render; the warning banner on annotation failure;
-   exit codes (0 with output, 1 on unusable repo state, distinct message when there is
-   nothing at all to show).
+9. `feat(annotate): annotation cache with incremental reuse`
+   The cache specced above: exact-match walkthrough replay, per-commit reuse keyed by
+   patch-content hash, overview regeneration on partial hits, version-stamped
+   entries, opportunistic pruning.
 
-10. `docs: README with usage and the API contract`
-    Usage, flag reference, how the protobuf contract works, annotation modes,
+10. `test(annotate): cache behavior tests`
+    With the stub claude binary: an exact hit makes zero claude invocations; a branch
+    extended by one commit annotates only that commit and regenerates the overview;
+    `--refresh` bypasses reads; a corrupted cache entry is ignored and overwritten.
+
+11. `feat: wire the pipeline in main`
+    Orchestrate collect, annotate, render; the `--refresh` flag; the warning banner on
+    annotation failure; exit codes (0 with output, 1 on unusable repo state, distinct
+    message when there is nothing at all to show).
+
+12. `docs: README with usage and the API contract`
+    Usage, flag reference, how the protobuf contract works, annotation modes, caching,
     development workflow (`make generate`, goldens).
 
 ## Follow-ups (explicitly not v1)
