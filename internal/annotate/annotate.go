@@ -84,7 +84,24 @@ func (o *Options) notef(format string, args ...any) {
 func Run(ctx context.Context, branch *gitdiff.Branch, opts Options) (*adiffv1.Walkthrough, error) {
 	opts.applyDefaults()
 	req := buildRequest(branch)
-	w, _ := annotateFull(ctx, req, &opts)
+
+	c := openCache(&opts)
+	if w := c.exactHit(req, &opts); w != nil {
+		return w, nil
+	}
+
+	var w *adiffv1.Walkthrough
+	var complete bool
+	if reuse := c.commitHits(req, &opts); len(reuse) > 0 {
+		// Partial cache hit: annotate only the misses and regenerate the
+		// overview so it reflects the whole branch.
+		w, complete = annotatePerCommit(ctx, req, &opts, reuse)
+	} else {
+		w, complete = annotateFull(ctx, req, &opts)
+	}
+	if w != nil {
+		c.store(req, w, complete, &opts)
+	}
 	return w, nil
 }
 
