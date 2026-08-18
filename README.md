@@ -137,9 +137,10 @@ Go committed under `gen/adiff/v1`. Both directions are proto-defined: adiff buil
 content), serializes it with protojson, and embeds it in the prompt along with the
 editorial rules and the .proto text itself as the schema reference. Claude must reply
 with exactly one JSON object that parses as an `adiff.v1.Walkthrough` under strict
-protojson (unknown fields rejected). A reply that does not parse triggers one retry with
-the parse error appended to the prompt; a second failure falls back to the unannotated
-rendering.
+protojson (unknown fields rejected). A reply that does not parse triggers one cheap
+repair retry carrying only the broken reply, the parse error, and the schema, never the
+diff again, so a serialization mistake costs the reply's size rather than a second full
+request; a second failure falls back to the unannotated rendering.
 
 Validation in `internal/annotate` then reconciles the walkthrough against the request:
 annotations referencing unknown SHAs, paths, or hunk indexes are dropped with a stderr
