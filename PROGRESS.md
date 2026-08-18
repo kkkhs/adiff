@@ -34,12 +34,12 @@ Pre-release additions (2026-08-18):
 
 v0.2.0 (2026-08-18, spend limit excluded at user request):
 
-- [ ] 23. feat(render): word-level intra-line highlighting
-- [ ] 24. test(render): word-level goldens
-- [ ] 25. feat(annotate): parallel per-commit annotation
-- [ ] 26. test(annotate): parallel annotation tests
-- [ ] 27. feat: commit-range arguments and --jobs flag
-- [ ] 28. docs: README for ranges, parallel annotation, and word-level highlighting
+- [x] 23. feat(render): word-level intra-line highlighting (529464a)
+- [x] 24. test(render): word-level goldens (f44ad00)
+- [x] 25. feat(annotate): parallel per-commit annotation (2bca087)
+- [x] 26. test(annotate): parallel annotation tests (83db027)
+- [x] 27. feat: commit-range arguments and --jobs flag (d6a60ac)
+- [x] 28. docs: README for ranges, parallel annotation, and word-level highlighting (4fa4a4e)
 
 Wave 1 (parallel, disjoint): agent R owns internal/render (23+24); agent P owns
 internal/annotate (25+26). Wave 2 (serial, main.go): agent W owns cmd/adiff and
@@ -226,6 +226,24 @@ Orchestrator review confirmed the failure-class branch: parse failures (non-empt
 reply) send the repair prompt with no request content; backend failures re-send
 the original prompt byte-identically; every call is cost-accounted; repaired
 replies pass the same strict parse and validation.
+
+### v0.2.0 tasks 23-28 (verified 2026-08-18)
+
+```
+$ go test -race -count=2 ./internal/annotate/...   ok (concurrency re-run)
+$ go test -race -count=1 ./...                     all packages ok
+$ gofmt -l internal cmd                            (empty)
+$ golangci-lint run ./...                          0 issues.
+$ go vet ./...                                     exit 0
+```
+
+Review notes: emphasis gate counts non-whitespace tokens only (whitespace
+survives the LCS and would let full rewrites slip under 60%);
+full_plain.golden byte-identical to v0.1.0; parallel pool audited for data
+races (preallocated slots, ordered feed, mutex'd counter) and green under
+-race -count=2; Jobs=1 pins the serial sequence for order-dependent tests;
+range/three-dot/one-sided/--jobs usage errors smoke-verified along with
+regression checks on base and pr modes.
 
 ### Tasks 2+3 review note
 
