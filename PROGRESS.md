@@ -32,6 +32,19 @@ Pre-release additions (2026-08-18):
 - [x] 21. feat(annotate): repair-based retry (1146908)
 - [x] 22. test(annotate): repair retry tests (397e34a)
 
+v0.2.0 (2026-08-18, spend limit excluded at user request):
+
+- [ ] 23. feat(render): word-level intra-line highlighting
+- [ ] 24. test(render): word-level goldens
+- [ ] 25. feat(annotate): parallel per-commit annotation
+- [ ] 26. test(annotate): parallel annotation tests
+- [ ] 27. feat: commit-range arguments and --jobs flag
+- [ ] 28. docs: README for ranges, parallel annotation, and word-level highlighting
+
+Wave 1 (parallel, disjoint): agent R owns internal/render (23+24); agent P owns
+internal/annotate (25+26). Wave 2 (serial, main.go): agent W owns cmd/adiff and
+README.md (27+28).
+
 Wave A (parallel): agent F owns internal/annotate (13+14); agent G owns
 internal/gitdiff (15+16). Wave B (serial, main.go is shared): agent H owns
 internal/pr, cmd/adiff, README.md (17-20).

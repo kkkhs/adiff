@@ -316,6 +316,45 @@ Added to scope pre-release at the user's request on 2026-08-18 (was a follow-up)
   internal/pr package so gitdiff stays gh-free. Spend limits were considered and
   deliberately deferred (see Follow-ups).
 
+## v0.2.0 scope (approved 2026-08-18)
+
+Three features; spend limits explicitly excluded until the user has more usage
+experience.
+
+### Word-level intra-line highlighting (internal/render)
+
+- Within a hunk, an adjacent run of removals followed by a run of additions is
+  paired line-by-line by index. Each pair is tokenized (alternating runs of
+  alphanumerics and non-alphanumerics) and diffed with an LCS; tokens the diff
+  marks as changed render with a brighter background (256-color `48;5;88` on
+  removal lines, `48;5;28` on addition lines) while unchanged tokens keep the
+  base `48;5;52`/`48;5;22`. Syntax-highlighted foregrounds are preserved on
+  both.
+- Emphasis is skipped for a pair when more than 60% of either line's tokens
+  changed: a mostly-rewritten line reads better uniformly dark. Unpaired lines
+  (unequal run lengths' tails) render as today. `--color=never` output is
+  byte-identical to v0.1.0.
+
+### Parallel per-commit annotation (internal/annotate)
+
+- The per-commit path annotates up to Options.Jobs commits concurrently
+  (default 4; 1 restores serial). The unstaged pseudo-commit and the overview
+  request join the same pool; results assemble in request order regardless of
+  completion order, so output is deterministic.
+- Progress shows completions ("annotating commits (k/N done)"); notes and cost
+  accounting already serialize through the progress mutex. Failure semantics
+  are unchanged: a failed chunk renders unannotated with a note and only
+  blocks the exact-entry cache write.
+
+### Commit ranges (cmd/adiff)
+
+- `adiff <a>..<b>` renders head b against merge-base(a, b) via CollectRange:
+  the same branch-vs-base semantics as `adiff <base>` with an explicit head,
+  not raw `git rev-list a..b`. No Unstaged section (like PR mode). A
+  positional containing ".." is a range; three-dot syntax is rejected with a
+  hint to use two dots; everything else stays a base ref. `--jobs` wires
+  Options.Jobs through main.
+
 ## Implementation plan (by commit)
 
 Follow COMMITTING.md conventions (conventional commits, one concern per commit, commit
@@ -432,6 +471,19 @@ do not trust remembered versions.
     Stub tests asserting the second call's prompt contains the broken reply and error
     but not the request JSON or hunk content, that a repaired reply parses/validates
     normally, and that a failed repair still falls back to nil.
+
+23. `feat(render): word-level intra-line highlighting`
+24. `test(render): word-level goldens`
+    New goldens for paired edits (small change emphasized, mostly-rewritten
+    pair unemphasized, unequal run tails), plus the assertion that
+    `--color=never` output is unchanged from v0.1.0.
+25. `feat(annotate): parallel per-commit annotation`
+26. `test(annotate): parallel annotation tests`
+    Order-independent assertions (sets and counts, not sequence), Jobs=1
+    serial equivalence, deterministic assembly order, failure isolation
+    under concurrency.
+27. `feat: commit-range arguments and --jobs flag`
+28. `docs: README for ranges, parallel annotation, and word-level highlighting`
 
 ## Follow-ups (explicitly not v1)
 

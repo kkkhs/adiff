@@ -57,6 +57,12 @@ One line per judgment call: what was decided, why, what was rejected.
   full-resend retry doubling input cost. User approved fixing pre-release. Rejected:
   local unknown-field stripping (weakens the strict contract for little gain) and
   deferring to v0.1.1.
+- 2026-08-18: v0.2.0 scope set by the user: word-level highlighting, commit ranges,
+  parallel per-commit annotation. Spend limit explicitly held back until the user has
+  more real usage. Range semantics are branch-vs-base with an explicit head
+  (merge-base(a,b)..b), matching the tool's model rather than raw git rev-list; the
+  60% changed-token threshold turns off intra-line emphasis where a line is mostly
+  rewritten.
 - 2026-08-18: Base ref is a positional argument only; no separate --base flag. The
   plan's product requirements specify a positional arg while the commit list mentions a
   --base flag; one knob avoids duplicate configuration. Rejected supporting both.
