@@ -37,6 +37,7 @@ Run it from a branch:
 ```
 adiff                 # walk the branch against the auto-detected default branch
 adiff origin/main     # explicit base ref
+adiff v0.1.0..HEAD    # explicit range: head vs its merge base with v0.1.0
 adiff pr 1234         # walk a pull request resolved via gh
 adiff --annotate=never --no-pager   # fast plain walkthrough, no model call
 ```
@@ -47,6 +48,12 @@ With no argument the base is detected the way sibling tooling does it: origin's 
 (staged, unstaged, and untracked) renders last as an Unstaged section; a branch with no
 commits but a dirty worktree renders just that section. When there are no commits and
 the worktree is clean, adiff prints a message saying there is nothing to show and exits 1.
+
+`adiff <a>..<b>` renders an explicit range: head `b` against `merge-base(a, b)`, the
+same branch-vs-base semantics as `adiff <base>` with the head named explicitly rather
+than raw `git rev-list a..b`. Neither ref needs to be checked out, and there is no
+Unstaged section: the range names committed history, so the local worktree is
+irrelevant. Three-dot syntax is rejected; use two dots.
 
 `adiff pr <number>` renders a pull request instead of the local branch. The PR's base
 and head branches are resolved with `gh pr view`, both tips are fetched from origin into
@@ -65,10 +72,16 @@ walkthrough title uses the PR's branch names and notes the PR number.
 | `--color` | `auto` | Colorize output: `auto`, `always`, or `never` |
 | `--no-pager` | `false` | Do not pipe output through a pager |
 | `--refresh` | `false` | Re-annotate even when a cached walkthrough exists |
+| `--jobs` | `0` | Concurrent annotation requests in per-commit mode (`0` means the default of 4, `1` is serial) |
 
 Output goes through a pager when stdout is a TTY: `$ADIFF_PAGER`, then `$PAGER`, then
 `less -RFX`. Exit codes: 0 on rendered output (including the unannotated fallback), 1
 when the repo state is unusable or there is nothing to show, 2 on flag or usage errors.
+
+Within modified lines, the words that actually changed are emphasized with a brighter
+background than the rest of the line, the way delta renders diffs, so a one-token edit
+stands out from its surroundings. A mostly-rewritten line stays uniformly dark, where
+per-word emphasis would just be noise.
 
 ## Annotation modes
 
@@ -110,6 +123,13 @@ and failures included, taken from each call's reported `total_cost_usd`:
 ```
 adiff: annotation cost: $0.0312 (3 claude calls)
 ```
+
+Large branches (over roughly 200KB of diff) and partially-cached runs annotate per
+commit rather than in one request, and those per-commit requests now run up to 4 at a
+time. `--jobs` tunes the concurrency (`--jobs 1` restores serial annotation), and the
+progress line shows completions as they land ("annotating commits (k/N done)"). Results
+assemble in commit order regardless of which request finishes first, so the output is
+identical either way.
 
 A cache replay costs nothing and says so: `annotation cost: $0.0000 (replayed from
 cache)`. Under subscription
@@ -169,8 +189,7 @@ are raw ANSI bytes). The annotate tests never invoke the real `claude`: they ins
 stub shell script on PATH that replays canned responses, which is also a convenient
 pattern for exercising adiff end to end without spending model calls.
 
-## Not in v1
+## Follow-ups
 
-Commit-range arguments (`adiff a..b`), a `--max-cost` spend cap, a direct Anthropic API
-backend, parallel per-commit annotation for very large branches, and side-by-side or
-word-level diff layouts are follow-ups tracked in PLAN.md.
+A `--max-cost` spend cap, a direct Anthropic API backend, and a side-by-side diff
+layout are follow-ups tracked in PLAN.md.
