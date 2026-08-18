@@ -45,6 +45,13 @@ One line per judgment call: what was decided, why, what was rejected.
 - 2026-08-18: Renderer emits ANSI directly from chroma tokens (no chroma formatter),
   style monokai as the dark default; pager runs the configured command via sh -c,
   matching git's convention.
+- 2026-08-18: Pre-release scope additions at the user's request: annotation progress
+  indicator, cost display from the claude envelope's total_cost_usd, $ADIFF_MODEL
+  default, and PR mode (adiff pr <n>). Spend limits explicitly deferred by the user
+  ("no limit for now"); the call-boundary design is recorded in Follow-ups.
+- 2026-08-18: PR mode fetches refs/pull/<n>/head into temporary refs/adiff/ refs
+  rather than checking anything out: the local worktree is never touched and
+  cross-fork PRs work through the same ref namespace.
 - 2026-08-18: Base ref is a positional argument only; no separate --base flag. The
   plan's product requirements specify a positional arg while the commit list mentions a
   --base flag; one knob avoids duplicate configuration. Rejected supporting both.

@@ -19,6 +19,21 @@ gates (build, test, lint) and pasted the evidence below.
 - [x] 11. feat: wire the pipeline in main (93830cb)
 - [x] 12. docs: README with usage and the API contract (5d8da7d)
 
+Pre-release additions (2026-08-18):
+
+- [ ] 13. feat(annotate): progress display and cost reporting
+- [ ] 14. test(annotate): progress and cost tests
+- [ ] 15. feat(gitdiff): collect explicit ranges
+- [ ] 16. test(gitdiff): range collection tests
+- [ ] 17. feat(pr): resolve pull requests via gh
+- [ ] 18. test(pr): stub-gh resolution tests
+- [ ] 19. feat: wire pr mode, model env, and annotation reporting in main
+- [ ] 20. docs: README for pr mode, progress, cost, and model selection
+
+Wave A (parallel): agent F owns internal/annotate (13+14); agent G owns
+internal/gitdiff (15+16). Wave B (serial, main.go is shared): agent H owns
+internal/pr, cmd/adiff, README.md (17-20).
+
 ## Delegation plan
 
 Parallelism comes from disjoint file ownership. Serialized resources: go.mod/go.sum,

@@ -270,6 +270,45 @@ user approval on 2026-08-18.
   re-annotation. Entries carry the prompt-schema version, so bumping it invalidates
   stale entries; entries older than 30 days are pruned opportunistically on write.
 
+### Progress and cost reporting (internal/annotate)
+
+Added to scope pre-release with user approval on 2026-08-18.
+
+- While annotation runs, stderr shows progress: with a TTY, a single-line spinner
+  updated in place naming the phase ("annotating branch...", "annotating commit k/N
+  (<sha>)", "generating overview..."); without a TTY, one plain stderr line per phase.
+  The spinner erases itself before any other stderr note so notes never interleave
+  with animation frames.
+- Every backend call's cost comes from the claude envelope's total_cost_usd and is
+  summed across all calls including retries and failures. After annotation one stderr
+  line reports it: "annotation cost: $<amount> (<n> claude call(s))". A cache replay
+  reports $0.00 and says cached. Under subscription auth the figure is the notional
+  API-equivalent cost, not extra dollars billed; the README says so.
+- Backend.Complete returns the reply text plus the call's cost.
+
+### Model selection
+
+`--model` passes through to `claude --model` (existing). When the flag is unset,
+`$ADIFF_MODEL` supplies the default. The effective model remains part of cache keys.
+
+### PR mode (adiff pr <number>)
+
+Added to scope pre-release at the user's request on 2026-08-18 (was a follow-up).
+
+- `adiff pr 1234` renders that pull request: the base branch is resolved via
+  `gh pr view 1234 --json baseRefName,headRefName,number`, the PR head and base tip
+  are fetched from origin into temporary refs under refs/adiff/ (GitHub serves PR
+  heads at refs/pull/<n>/head, which also covers cross-fork PRs), the walkthrough
+  covers merge-base(base, head)..head, and there is no Unstaged section: the local
+  worktree is irrelevant to a PR. Temporary refs are deleted after the run.
+- Requires gh and a GitHub origin; a missing gh, a failed resolution, or a non-GitHub
+  remote is exit 1 with a clear message. The title uses the PR's branch names and
+  notes the PR number.
+- internal/gitdiff grows CollectRange(dir, base, head) (like Collect but explicit
+  head and no unstaged collection); the gh and fetch orchestration lives in a small
+  internal/pr package so gitdiff stays gh-free. Spend limits were considered and
+  deliberately deferred (see Follow-ups).
+
 ## Implementation plan (by commit)
 
 Follow COMMITTING.md conventions (conventional commits, one concern per commit, commit
@@ -348,9 +387,42 @@ do not trust remembered versions.
     Usage, flag reference, how the protobuf contract works, annotation modes, caching,
     development workflow (`make generate`, goldens).
 
+13. `feat(annotate): progress display and cost reporting`
+    The spinner/plain progress phases and summed total_cost_usd reporting specced
+    above; Backend.Complete returns text plus cost.
+
+14. `test(annotate): progress and cost tests`
+    Stub-binary tests asserting per-phase progress lines in non-TTY mode, cost
+    summing across calls and retries, and the cached-replay $0.00 line.
+
+15. `feat(gitdiff): collect explicit ranges`
+    CollectRange(dir, base, head): Collect generalized to an explicit head with no
+    unstaged collection.
+
+16. `test(gitdiff): range collection tests`
+    Fixture-repo coverage for CollectRange, including head detached from the current
+    branch and the no-unstaged guarantee.
+
+17. `feat(pr): resolve pull requests via gh`
+    internal/pr: gh pr view resolution, fetch into refs/adiff/ temp refs, cleanup,
+    label assembly. gh runner behind an interface for stubbing.
+
+18. `test(pr): stub-gh resolution tests`
+    Tests with stub gh and git binaries covering resolution, fetch ref wiring,
+    cleanup, and error surfaces (no gh, bad PR number).
+
+19. `feat: wire pr mode, model env, and annotation reporting in main`
+    `adiff pr <n>` argument form, $ADIFF_MODEL default, progress/cost options
+    plumbed, README-facing stderr behavior.
+
+20. `docs: README for pr mode, progress, cost, and model selection`
+
 ## Follow-ups (explicitly not v1)
 
-- PR mode (`adiff 123` resolving base via `gh`), commit-range arguments.
+- Commit-range arguments (`adiff a..b`).
+- Spend limits: a --max-cost cap enforced at call boundaries from actual reported
+  costs (first call always allowed, later calls gated by the accumulated total).
+  Considered pre-release on 2026-08-18 and deliberately deferred by the user.
 - Direct Anthropic API backend with structured outputs (remember: json_schema requests
   400 unless `additionalProperties: false` is set on every nested object).
 - Per-commit parallel annotation for very large branches.
