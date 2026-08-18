@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"strconv"
 	"syscall"
 
 	"golang.org/x/term"
@@ -14,11 +15,13 @@ import (
 	adiffv1 "github.com/willfindlay/adiff/gen/adiff/v1"
 	"github.com/willfindlay/adiff/internal/annotate"
 	"github.com/willfindlay/adiff/internal/gitdiff"
+	"github.com/willfindlay/adiff/internal/pr"
 	"github.com/willfindlay/adiff/internal/render"
 )
 
 type options struct {
 	baseRef  string
+	prNumber int // > 0 means pr mode
 	annotate string
 	model    string
 	color    string
@@ -33,29 +36,29 @@ func main() {
 func run(args []string) int {
 	fs := flag.NewFlagSet("adiff", flag.ExitOnError)
 	fs.Usage = func() {
-		fmt.Fprintf(fs.Output(), "usage: adiff [flags] [<base-ref>]\n\n")
-		fmt.Fprintf(fs.Output(), "Render the current branch against its merge base as an annotated walkthrough.\n\n")
+		fmt.Fprintf(fs.Output(), "usage: adiff [flags] [<base-ref>]\n")
+		fmt.Fprintf(fs.Output(), "       adiff [flags] pr <number>\n\n")
+		fmt.Fprintf(fs.Output(), "Render the current branch against its merge base as an annotated walkthrough,\n")
+		fmt.Fprintf(fs.Output(), "or a GitHub pull request resolved via gh.\n\n")
 		fs.PrintDefaults()
 	}
 
 	var opts options
 	fs.StringVar(&opts.annotate, "annotate", "auto", "annotate via Claude: auto, always, or never")
-	fs.StringVar(&opts.model, "model", "", "model to pass through to claude --model")
+	fs.StringVar(&opts.model, "model", "", "model to pass through to claude --model (default $ADIFF_MODEL)")
 	fs.StringVar(&opts.color, "color", "auto", "colorize output: auto, always, or never")
 	fs.BoolVar(&opts.noPager, "no-pager", false, "do not pipe output through a pager")
 	fs.BoolVar(&opts.refresh, "refresh", false, "re-annotate even when a cached walkthrough exists")
 
-	if err := fs.Parse(args); err != nil {
+	pos, ok := parseInterleaved(fs, args)
+	if !ok {
 		return 2
 	}
-	switch fs.NArg() {
-	case 0:
-	case 1:
-		opts.baseRef = fs.Arg(0)
-	default:
-		fmt.Fprintln(os.Stderr, "adiff: at most one base ref argument is allowed")
-		fs.Usage()
-		return 2
+	if code := applyPositionals(fs, &opts, pos); code != 0 {
+		return code
+	}
+	if opts.model == "" {
+		opts.model = os.Getenv("ADIFF_MODEL")
 	}
 
 	colorMode, err := render.ParseColorMode(opts.color)
@@ -70,14 +73,29 @@ func run(args []string) int {
 		return 2
 	}
 
-	branch, err := gitdiff.Collect("", opts.baseRef)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "adiff: %v\n", err)
-		return 1
-	}
-	if len(branch.Commits) == 0 && len(branch.Unstaged) == 0 {
-		fmt.Fprintf(os.Stderr, "adiff: nothing to show: no commits ahead of %s and no uncommitted changes\n", branch.BaseRef)
-		return 1
+	var branch *gitdiff.Branch
+	if opts.prNumber > 0 {
+		var cleanup func()
+		branch, cleanup, err = pr.Collect("", opts.prNumber, os.Stderr)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "adiff: %v\n", err)
+			return 1
+		}
+		defer cleanup()
+		if len(branch.Commits) == 0 {
+			fmt.Fprintf(os.Stderr, "adiff: nothing to show: PR #%d has no commits beyond %s\n", opts.prNumber, branch.BaseRef)
+			return 1
+		}
+	} else {
+		branch, err = gitdiff.Collect("", opts.baseRef)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "adiff: %v\n", err)
+			return 1
+		}
+		if len(branch.Commits) == 0 && len(branch.Unstaged) == 0 {
+			fmt.Fprintf(os.Stderr, "adiff: nothing to show: no commits ahead of %s and no uncommitted changes\n", branch.BaseRef)
+			return 1
+		}
 	}
 
 	wt, attempted := runAnnotation(branch, opts)
@@ -108,6 +126,56 @@ func run(args []string) int {
 	if cerr != nil && !errors.Is(cerr, syscall.EPIPE) {
 		fmt.Fprintf(os.Stderr, "adiff: %v\n", cerr)
 		return 1
+	}
+	return 0
+}
+
+// parseInterleaved parses flags allowing them to appear after positional
+// arguments (stdlib flag stops at the first non-flag): whenever parsing halts
+// at a positional, the positional is consumed and parsing resumes on the
+// remainder, so `adiff pr 7 --no-pager` works the same as
+// `adiff --no-pager pr 7`.
+func parseInterleaved(fs *flag.FlagSet, args []string) (positionals []string, ok bool) {
+	if err := fs.Parse(args); err != nil {
+		return nil, false
+	}
+	rest := fs.Args()
+	for len(rest) > 0 {
+		positionals = append(positionals, rest[0])
+		if err := fs.Parse(rest[1:]); err != nil {
+			return nil, false
+		}
+		rest = fs.Args()
+	}
+	return positionals, true
+}
+
+// applyPositionals interprets the positional arguments: nothing, one base
+// ref, or the `pr <number>` form. Returns 0 to proceed or the exit code for
+// a usage error.
+func applyPositionals(fs *flag.FlagSet, opts *options, pos []string) int {
+	usageErr := func(format string, args ...any) int {
+		fmt.Fprintf(os.Stderr, "adiff: "+format+"\n", args...)
+		fs.Usage()
+		return 2
+	}
+	if len(pos) > 0 && pos[0] == "pr" {
+		if len(pos) != 2 {
+			return usageErr("pr mode takes exactly one pull request number")
+		}
+		n, err := strconv.Atoi(pos[1])
+		if err != nil || n <= 0 {
+			return usageErr("invalid pull request number %q (want a positive integer)", pos[1])
+		}
+		opts.prNumber = n
+		return 0
+	}
+	switch len(pos) {
+	case 0:
+	case 1:
+		opts.baseRef = pos[0]
+	default:
+		return usageErr("at most one base ref argument is allowed")
 	}
 	return 0
 }
