@@ -16,8 +16,8 @@ gates (build, test, lint) and pasted the evidence below.
 - [x] 8. test(annotate): stub-binary backend tests (9bd0ca0)
 - [x] 9. feat(annotate): annotation cache with incremental reuse (c06c3e5)
 - [x] 10. test(annotate): cache behavior tests (3f364a2)
-- [ ] 11. feat: wire the pipeline in main
-- [ ] 12. docs: README with usage and the API contract
+- [x] 11. feat: wire the pipeline in main (93830cb)
+- [x] 12. docs: README with usage and the API contract (5d8da7d)
 
 ## Delegation plan
 
@@ -106,6 +106,28 @@ Intermediate history states verified: the unit-8 commit (cache-free
 annotate.go, no cache files) builds and tests green in a detached worktree.
 claude -p envelope shape verified empirically by the agent (two trivial
 calls): {"type":"result","subtype":"success","is_error":false,"result":...}.
+
+### Tasks 11+12: wiring + README (verified by orchestrator 2026-08-18)
+
+Orchestrator-run acceptance script (throwaway repos, stub claude recording its
+invocations, ADIFF_CACHE_DIR in scratch):
+
+```
+=== 1: annotate=never ===            title + commit heading render, exit=0
+=== 2: auto non-TTY skip note ===    1 stderr line naming --annotate=always
+=== 3: nothing to show ===           "nothing to show" message, exit=1
+=== 4: stubbed always + cache ===    exit=0; overview, both intents, segment
+                                     annotation, file note, discrepancy all
+                                     present (6 matches); stub calls: 1
+=== 5: cache replay ===              exit=0, "replaying cached annotations",
+                                     stub calls unchanged, outputs identical
+=== 6: garbage reply + --refresh === exit=0, WARNING banner first line,
+                                     retry note on stderr
+=== 7: usage error ===               exit=2
+```
+
+Post-review fix: Collect outside any git repo now fails with git's own
+"not a git repository" message (red test 136e1f5, fix 6cc895e).
 
 ### Tasks 2+3 review note
 
