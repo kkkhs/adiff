@@ -4,18 +4,21 @@
 package gitdiff
 
 // Branch is the full collected model for one adiff run: every commit between
-// the merge base and HEAD (oldest first), plus uncommitted work.
+// the merge base and the head (oldest first), plus uncommitted work when the
+// head is HEAD.
 type Branch struct {
-	// Name is the current branch name (`git rev-parse --abbrev-ref HEAD`).
+	// Name is the current branch name (`git rev-parse --abbrev-ref HEAD`)
+	// for Collect, or the head argument verbatim for CollectRange.
 	Name string
 	// BaseRef is the resolved base ref the branch is compared against,
 	// e.g. "origin/main" or whatever the caller passed explicitly.
 	BaseRef string
-	// Commits are the commits in merge_base..HEAD, oldest first.
+	// Commits are the commits in merge_base..head, oldest first.
 	Commits []Commit
 	// Unstaged holds uncommitted work: staged and unstaged edits to tracked
 	// files (git diff HEAD) followed by untracked files represented as
-	// added files. Empty when the worktree is clean.
+	// added files. Empty when the worktree is clean, and always empty for
+	// CollectRange.
 	Unstaged []File
 }
 

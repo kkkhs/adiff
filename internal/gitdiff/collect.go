@@ -71,7 +71,7 @@ func collect(r runner, base string) (*Branch, error) {
 	}
 
 	b := &Branch{Name: strings.TrimSpace(name), BaseRef: baseRef}
-	if b.Commits, err = collectCommits(r, mergeBase); err != nil {
+	if b.Commits, err = collectCommits(r, mergeBase, "HEAD"); err != nil {
 		return nil, err
 	}
 	if b.Unstaged, err = collectUnstaged(r); err != nil {
@@ -97,10 +97,10 @@ func resolveBase(r runner) (string, error) {
 	return "", fmt.Errorf("cannot determine base branch: no origin/HEAD, origin/main, or origin/master (pass a base ref explicitly)")
 }
 
-// collectCommits enumerates mergeBase..HEAD oldest first and parses each
+// collectCommits enumerates mergeBase..head oldest first and parses each
 // commit's diff.
-func collectCommits(r runner, mergeBase string) ([]Commit, error) {
-	out, err := r.run("log", "--reverse", "--format=%h%x1f%s%x1f%b%x1e", mergeBase+"..HEAD")
+func collectCommits(r runner, mergeBase, head string) ([]Commit, error) {
+	out, err := r.run("log", "--reverse", "--format=%h%x1f%s%x1f%b%x1e", mergeBase+".."+head)
 	if err != nil {
 		return nil, err
 	}
