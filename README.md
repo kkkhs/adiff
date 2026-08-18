@@ -9,15 +9,25 @@ metadata keyed to hunks adiff already discovered, so nothing the model sends can
 truncate, or alter diff content. The tool exists to help humans review LLM-generated
 code, and that trust property is the point.
 
-## Build
+## Install
+
+```
+go install github.com/willfindlay/adiff/cmd/adiff@latest
+```
+
+This installs the `adiff` binary into `$(go env GOBIN)` (defaulting to
+`$(go env GOPATH)/bin`, usually `~/go/bin`); make sure that directory is on PATH. Pin a
+release with `@v0.1.0` instead of `@latest` if you want a specific version. Go 1.25 or
+newer is required to build.
+
+To build from a checkout instead:
 
 ```
 make build        # go build -o adiff ./cmd/adiff
 ```
 
-Or `go install github.com/willfindlay/adiff/cmd/adiff@latest` once the module is
-published. adiff shells out to `git` for diff collection and to the `claude` CLI for
-annotation, so both should be on PATH; only `git` is required when annotation is off.
+adiff shells out to `git` for diff collection and to the `claude` CLI for annotation, so
+both should be on PATH; only `git` is required when annotation is off.
 
 ## Usage
 
