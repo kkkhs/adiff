@@ -1,0 +1,99 @@
+Annotated diff: pr/will/adder (2 commits vs origin/main)
+
+This branch introduces an Add helper alongside housekeeping: a small greeting command, removal of a
+legacy script, a rename in pkg/util, and regenerated lockfile and protobuf code.
+
+Commit 1/2 -- abc1234 feat(math): add Add
+
+Adds the Add function with a documenting block comment. The second hunk simplifies Sub.
+
+internal/math/adder.go
+
+@@ -1,3 +1,11 @@
+  1   1    package math
+  2   2    
+      3 +  /*
+      4 +  Add returns the sum of two ints.
+      5 +  The comment spans several lines to
+      6 +  prove cross-line state carry works.
+      7 +  */
+   A block comment documents Add; it spans several lines so the highlighter must carry comment state
+   across line boundaries.
+      8 +  func Add(a, b int) int {
+      9 +          return a + b
+     10 +  }
+  3  11    // Sub subtracts b from a.
+   The implementation itself is a one-liner.
+
+@@ -20,3 +28,3 @@
+ 20  28    func Sub(a, b int) int {
+ 21     -          return a - b - 0
+     29 +          return a - b
+ 22  30    }
+   (no annotation)
+
+Commit 2/2 -- def5678 chore: assets and codegen
+
+Housekeeping: a new command, a deleted script, a rename, binary and generated churn.
+
+discrepancy: The message says chore, but cmd/tool/main.go adds new user-facing behavior.
+
++ cmd/tool/main.go (new file)
+
+   New entry point; prints a greeting and nothing else.
+
+  1  // Command tool prints a greeting.
+  2  package main
+  3  
+  4  import "fmt"
+  5  
+  6  func main() {
+  7          fmt.Println("hello")
+  8  }
+
+- scripts/old.py (deleted)
+
+  1  """Legacy helper.
+  2  
+  3  Kept only for reference.
+  4  """
+  5  def old():
+  6      return 1
+   (no annotation)
+
+pkg/util/str.go -> pkg/util/strings.go
+
+@@ -3,3 +3,3 @@
+  3   3    func Upper(s string) string {
+  4     -          return strings.ToUpper(s)
+      4 +          return strings.ToUpper(strings.TrimSpace(s))
+  5   5    }
+   Trims whitespace before uppercasing.
+
+assets/logo.png
+
+   (binary file, content not shown)
+
+go.sum
+
+   +2 -1 (generated, content not shown)
+   generated: well-known lockfile name
+   changed: dependency bump for example.com/b and a new example.com/c
+
+gen/api/v1/api.pb.go
+
+   +1 -1 (generated, content not shown)
+   changed: regenerated after the Msg field rename in the proto
+
+Unstaged
+
+Rewords the README tagline.
+
+README.md
+
+@@ -1,2 +1,2 @@
+  1   1    # adiff
+  2     -  old tagline
+      2 +  new tagline
+           \ No newline at end of file
+   Tagline only; note the missing trailing newline.
