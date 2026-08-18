@@ -27,7 +27,8 @@ make build        # go build -o adiff ./cmd/adiff
 ```
 
 adiff shells out to `git` for diff collection and to the `claude` CLI for annotation, so
-both should be on PATH; only `git` is required when annotation is off.
+both should be on PATH; only `git` is required when annotation is off. PR mode
+additionally needs the `gh` CLI.
 
 ## Usage
 
@@ -36,6 +37,7 @@ Run it from a branch:
 ```
 adiff                 # walk the branch against the auto-detected default branch
 adiff origin/main     # explicit base ref
+adiff pr 1234         # walk a pull request resolved via gh
 adiff --annotate=never --no-pager   # fast plain walkthrough, no model call
 ```
 
@@ -46,10 +48,20 @@ With no argument the base is detected the way sibling tooling does it: origin's 
 commits but a dirty worktree renders just that section. When there are no commits and
 the worktree is clean, adiff prints a message saying there is nothing to show and exits 1.
 
+`adiff pr <number>` renders a pull request instead of the local branch. The PR's base
+and head branches are resolved with `gh pr view`, both tips are fetched from origin into
+temporary refs under `refs/adiff/` (GitHub serves every PR head at
+`refs/pull/<n>/head`, so cross-fork PRs work too), and the walkthrough covers
+`merge-base(base, head)..head`. The local worktree is never touched or consulted: no
+branch is checked out, and there is no Unstaged section. The temporary refs are deleted
+when the run ends. This mode requires the `gh` CLI and a GitHub origin; a missing gh, a
+failed resolution, or a non-GitHub remote exits 1 with the underlying message. The
+walkthrough title uses the PR's branch names and notes the PR number.
+
 | Flag | Default | Meaning |
 |------|---------|---------|
 | `--annotate` | `auto` | Annotate via Claude: `auto`, `always`, or `never` |
-| `--model` | | Model passed through to `claude --model` |
+| `--model` | `$ADIFF_MODEL` | Model passed through to `claude --model` |
 | `--color` | `auto` | Colorize output: `auto`, `always`, or `never` |
 | `--no-pager` | `false` | Do not pipe output through a pager |
 | `--refresh` | `false` | Re-annotate even when a cached walkthrough exists |
@@ -75,6 +87,34 @@ development.
 Annotation failure is never fatal. If the Claude call fails or returns something that
 does not parse after one retry, adiff renders the full unannotated walkthrough anyway
 with a warning banner at the top. Hunks the model failed to annotate still render.
+
+## Model selection
+
+`--model` passes straight through to `claude --model`; when the flag is unset,
+`$ADIFF_MODEL` supplies the default, and when neither is set the claude CLI picks its
+own default. The flag always wins over the environment. The effective model is part of
+every cache key, so switching models re-annotates rather than replaying a walkthrough
+written by a different model.
+
+## Progress and cost
+
+While annotation runs, stderr shows what is happening: on a TTY a single-line spinner
+updates in place naming the current phase (annotating the branch, annotating commit
+k/N, generating the overview), and without a TTY each phase prints as one plain line
+instead. The spinner erases itself before any other stderr note, so warnings never
+interleave with animation frames.
+
+After annotation, one stderr line totals the spend across every claude call, retries
+and failures included, taken from each call's reported `total_cost_usd`:
+
+```
+adiff: annotation cost: $0.0312 (3 claude calls)
+```
+
+A cache replay costs nothing and says so: `annotation cost: $0.0000 (replayed from
+cache)`. Under subscription
+auth the figure is the notional API-equivalent cost of the calls, not extra dollars
+billed; it exists to show what a run would cost at API prices.
 
 ## Caching
 
@@ -130,6 +170,6 @@ pattern for exercising adiff end to end without spending model calls.
 
 ## Not in v1
 
-PR-number arguments resolved via `gh`, a direct Anthropic API backend, parallel
-per-commit annotation for very large branches, and side-by-side or word-level diff
-layouts are follow-ups tracked in PLAN.md.
+Commit-range arguments (`adiff a..b`), a `--max-cost` spend cap, a direct Anthropic API
+backend, parallel per-commit annotation for very large branches, and side-by-side or
+word-level diff layouts are follow-ups tracked in PLAN.md.
