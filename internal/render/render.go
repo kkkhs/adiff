@@ -66,6 +66,8 @@ const (
 	sgrWarn       = "\x1b[1;33m"
 	bgAdd         = "48;5;22"
 	bgDel         = "48;5;52"
+	bgAddEmph     = "48;5;28"
+	bgDelEmph     = "48;5;88"
 )
 
 // Write renders branch, with the optional walkthrough wt (nil is fine and is
@@ -207,6 +209,12 @@ func (r *renderer) hunks(f *gitdiff.File, fa *adiffv1.FileAnnotation) {
 		r.blank()
 		r.line(r.styled(sgrHunkHeader, h.Header))
 		spans := r.highlightLines(lex, h.Lines)
+		var emph [][]byteRange
+		if r.color {
+			emph = emphasisRanges(h.Lines)
+		} else {
+			emph = make([][]byteRange, len(h.Lines))
+		}
 		breaks, annotated := segmentBreaks(findHunkAnn(fa, i), len(h.Lines))
 		oldNo, newNo := h.OldStart, h.NewStart
 		for j := range h.Lines {
@@ -215,12 +223,12 @@ func (r *renderer) hunks(f *gitdiff.File, fa *adiffv1.FileAnnotation) {
 				r.gutter(gw, 0, newNo)
 				newNo++
 				r.pf("%s  ", r.styled(sgrAddMarker, "+"))
-				r.spans(spans[j], bgAdd, false)
+				r.emphSpans(spans[j], emph[j], bgAdd, bgAddEmph)
 			case '-':
 				r.gutter(gw, oldNo, 0)
 				oldNo++
 				r.pf("%s  ", r.styled(sgrDelMarker, "-"))
-				r.spans(spans[j], bgDel, false)
+				r.emphSpans(spans[j], emph[j], bgDel, bgDelEmph)
 			case '\\':
 				r.gutter(gw, 0, 0)
 				r.line("   " + r.styled(sgrDim, `\`+h.Lines[j].Content))
