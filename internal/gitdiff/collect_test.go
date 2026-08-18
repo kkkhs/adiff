@@ -327,6 +327,19 @@ func TestCollectFromSubdir(t *testing.T) {
 	}
 }
 
+// TestCollectOutsideRepo asserts the error for a non-repo directory names the
+// real problem instead of the base-resolution fallback chain.
+func TestCollectOutsideRepo(t *testing.T) {
+	isolateGitEnv(t)
+	_, err := Collect(t.TempDir(), "")
+	if err == nil {
+		t.Fatal("want error outside a git repository")
+	}
+	if !strings.Contains(err.Error(), "not a git repository") {
+		t.Errorf("error = %q, want it to mention not being a git repository", err)
+	}
+}
+
 func findFile(t *testing.T, files []File, path string) File {
 	t.Helper()
 	for _, f := range files {
