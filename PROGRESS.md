@@ -9,7 +9,7 @@ gates (build, test, lint) and pasted the evidence below.
 - [ ] 1. chore: scaffold module and build tooling
 - [ ] 2. feat(gitdiff): collect branch data and parse unified diffs
 - [ ] 3. test(gitdiff): fixture-repo and parser tests
-- [ ] 4. feat(proto): define the adiff.v1 annotation API
+- [x] 4. feat(proto): define the adiff.v1 annotation API (e1f6632)
 - [ ] 5. feat(render): ANSI walkthrough renderer
 - [ ] 6. test(render): golden-file rendering tests
 - [ ] 7. feat(annotate): Claude backend with protojson contract
@@ -37,3 +37,26 @@ Makefile, cmd/adiff/main.go.
 ## Acceptance evidence
 
 (appended verbatim per task as it is verified)
+
+### Task 4: proto API (verified by orchestrator 2026-08-18)
+
+```
+$ go run github.com/bufbuild/buf/cmd/buf@v1.72.0 lint
+lint=0
+$ make generate   # run twice
+323cd58f70fb48b3...  gen/adiff/v1/annotations.pb.go   (identical before/after: idempotent)
+$ go build ./gen/...
+BUILD_OK
+$ gofmt -l gen
+(empty)
+```
+
+Negative test: appending a lint-violating message to annotations.proto made
+`buf lint` exit 100 with two findings (PascalCase message, snake_case field);
+restored file lints clean. Subagent round-trip check: protojson marshal +
+strict unmarshal with DiscardUnknown=false round-trips (proto.Equal true) and
+rejects unknown fields with a useful error string.
+
+Field numbers audited against the PLAN.md sketch by the orchestrator: exact
+match on every message. Deviations (buf-standard enum names, CommitInput for
+the unstaged field, 0-based hunk indexes) logged in DECISIONS.md.

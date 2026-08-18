@@ -18,6 +18,16 @@ One line per judgment call: what was decided, why, what was rejected.
   per-commit reuse) added to v1 scope at the user's request, user chose "both in v1".
   Bypass flag named --refresh, not --force, because --force reads as forcing
   annotation on, which --annotate=always already means.
+- 2026-08-18: Proto deviations from the PLAN.md sketch, accepted after review: enum
+  values use buf STANDARD prefixed naming (FILE_STATUS_ADDED, ...); the request's
+  unstaged field is a CommitInput with short_sha "" because the sketch referenced an
+  UnstagedInput message it never defined; HunkInput.index is 0-based; buf lint
+  category is STANDARD because DEFAULT is deprecated in buf 1.72.
+- 2026-08-18: Incident: the gitdiff agent's fixture git commands ran without an
+  isolated working directory and committed to / reset the real repo, destroying two
+  landed commits (recovered from the reflog; final history re-created cleanly). Rule
+  going forward: every fixture git invocation in agent prompts and tests must pin its
+  working directory explicitly (git -C or cmd.Dir).
 - 2026-08-18: Base ref is a positional argument only; no separate --base flag. The
   plan's product requirements specify a positional arg while the commit list mentions a
   --base flag; one knob avoids duplicate configuration. Rejected supporting both.
