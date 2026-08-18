@@ -25,10 +25,10 @@ Pre-release additions (2026-08-18):
 - [x] 14. test(annotate): progress and cost tests (3009a41)
 - [x] 15. feat(gitdiff): collect explicit ranges (cb87bb1)
 - [x] 16. test(gitdiff): range collection tests (ca6d01e)
-- [ ] 17. feat(pr): resolve pull requests via gh
-- [ ] 18. test(pr): stub-gh resolution tests
-- [ ] 19. feat: wire pr mode, model env, and annotation reporting in main
-- [ ] 20. docs: README for pr mode, progress, cost, and model selection
+- [x] 17. feat(pr): resolve pull requests via gh (fc3d6f0)
+- [x] 18. test(pr): stub-gh resolution tests (d80f76c)
+- [x] 19. feat: wire pr mode, model env, and annotation reporting in main (627e8ec)
+- [x] 20. docs: README for pr mode, progress, cost, and model selection (874841c)
 - [ ] 21. feat(annotate): repair-based retry
 - [ ] 22. test(annotate): repair retry tests
 
@@ -176,6 +176,22 @@ erase-before-note; every backend call records cost including paid failures
 (envelope parsed but is_error); Collect's git invocations are byte-identical
 after the collectCommits head parameter refactor; CollectRange never touches
 HEAD or the worktree.
+
+### Tasks 17-20: PR mode + wiring (verified 2026-08-18)
+
+```
+$ go test -race -count=1 ./...      all packages ok  test=0
+$ gofmt -l internal/pr cmd          (empty)
+$ golangci-lint run ./...           0 issues.
+$ go vet ./...                      GATES_OK
+```
+
+Live read-only acceptance against a real public PR (alecthomas/chroma#1353,
+partial clone in scratch): resolution via gh, fetch of refs/pull/1353/head,
+title "fix/markdown-span-across-blank-line (PR #1353) (1 commit vs master)",
+66 lines rendered, exit 0, zero refs/adiff/ refs remaining after the run.
+Stub-based smoke covered usage errors (exit 2), gh failure (exit 1), and
+ADIFF_MODEL reaching claude argv with the flag winning over the env.
 
 ### Tasks 2+3 review note
 
