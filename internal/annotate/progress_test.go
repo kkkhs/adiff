@@ -33,18 +33,23 @@ func TestPlainProgressPhasesChunked(t *testing.T) {
 		envelope(`{"overview": "chunked overview"}`),
 	)
 	opts, stderr := runOpts(t)
+	// Serial pool: the stub replays responses in arrival order.
+	opts.Jobs = 1
 
 	w, err := Run(context.Background(), branch, opts)
 	if err != nil || w == nil {
 		t.Fatalf("Run = (%v, %v), want walkthrough", w, err)
 	}
 
+	// The pool covers 4 jobs: two commits, the unstaged pseudo-commit, and
+	// the overview, all folded into one completion counter.
 	notes := stderr.String()
 	for _, phase := range []string{
-		"adiff: annotating commit 1/2 (abc1234)\n",
-		"adiff: annotating commit 2/2 (def5678)\n",
-		"adiff: annotating unstaged changes...\n",
-		"adiff: generating overview...\n",
+		"adiff: annotating commits (0/4 done)\n",
+		"adiff: annotating commits (1/4 done)\n",
+		"adiff: annotating commits (2/4 done)\n",
+		"adiff: annotating commits (3/4 done)\n",
+		"adiff: annotating commits (4/4 done)\n",
 	} {
 		if got := strings.Count(notes, phase); got != 1 {
 			t.Errorf("phase %q appears %d times, want 1:\n%s", phase, got, notes)
@@ -132,16 +137,19 @@ func TestPartialCacheReuseCountsFreshCalls(t *testing.T) {
 		envelopeWithCost(`{"overview": "regenerated overview"}`, 0.02),
 	)
 	opts2, stderr := runOptsWithCache(t, cacheDir)
+	// Serial pool: the stub replays responses in arrival order.
+	opts2.Jobs = 1
 	w, err := Run(context.Background(), extended, opts2)
 	if err != nil || w == nil {
 		t.Fatalf("second Run = (%v, %v), want walkthrough", w, err)
 	}
 
 	notes := stderr.String()
-	// The k/N phase counts only the one fresh commit; cached reuse is not a
-	// phase, and the cost line covers only the two fresh calls.
-	if !strings.Contains(notes, "adiff: annotating commit 1/1 (aaa1111)\n") {
-		t.Errorf("stderr missing 1/1 phase for the single fresh commit:\n%s", notes)
+	// The k/N counter covers only the pool's jobs (the one fresh commit plus
+	// the overview); cached reuse is invisible to it, and the cost line
+	// covers only the two fresh calls.
+	if !strings.Contains(notes, "adiff: annotating commits (2/2 done)\n") {
+		t.Errorf("stderr missing 2/2 completion for fresh commit + overview:\n%s", notes)
 	}
 	if strings.Contains(notes, "abc1234") || strings.Contains(notes, "def5678") {
 		t.Errorf("cached commits must not appear as phases:\n%s", notes)

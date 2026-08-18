@@ -283,6 +283,9 @@ func TestChunkingOverThreshold(t *testing.T) {
 		envelope(`{"overview": "chunked overview"}`),
 	)
 	opts, stderr := runOpts(t)
+	// The stub replays responses in arrival order, so the assertions below
+	// on which call carried which prompt need the serial pool.
+	opts.Jobs = 1
 
 	w, err := Run(context.Background(), testBranch(), opts)
 	if err != nil || w == nil {

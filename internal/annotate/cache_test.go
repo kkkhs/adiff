@@ -73,6 +73,9 @@ func TestCacheIncrementalNewCommit(t *testing.T) {
 		envelope(`{"overview": "regenerated overview"}`),
 	)
 	opts2, stderr := runOptsWithCache(t, cacheDir)
+	// Serial pool: the stub replays responses in arrival order and the
+	// prompt(n) assertions below rely on it.
+	opts2.Jobs = 1
 	w, err := Run(context.Background(), extended, opts2)
 	if err != nil || w == nil {
 		t.Fatalf("second Run = (%v, %v), want walkthrough", w, err)
@@ -203,6 +206,9 @@ func TestCacheUnstagedChangedReannotatesOnlyUnstaged(t *testing.T) {
 		envelope(`{"overview": "overview after wip change"}`),
 	)
 	opts2, _ := runOptsWithCache(t, cacheDir)
+	// Serial pool: the stub replays responses in arrival order and the
+	// prompt(1) assertion below relies on it.
+	opts2.Jobs = 1
 	w, err := Run(context.Background(), withUnstaged("-old\n+newer\n"), opts2)
 	if err != nil || w == nil {
 		t.Fatalf("second Run = (%v, %v), want walkthrough", w, err)

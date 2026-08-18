@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sync"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -35,6 +36,10 @@ const DefaultTimeout = 5 * time.Minute
 // annotated per commit instead of in one request. Unexported var so tests can
 // lower it.
 var chunkThreshold = 200 << 10
+
+// defaultJobs is the per-commit annotation concurrency when Options.Jobs is
+// unset.
+const defaultJobs = 4
 
 // Options configures Run.
 type Options struct {
@@ -60,6 +65,12 @@ type Options struct {
 	// Backend overrides the claude CLI backend, for tests or alternative
 	// implementations.
 	Backend Backend
+	// Jobs bounds how many annotation requests the per-commit path runs
+	// concurrently; the unstaged pseudo-commit and the overview request
+	// share the same pool. Zero means the default of 4. One restores serial
+	// annotation; negative values are treated as 1. The single-shot path is
+	// unaffected.
+	Jobs int
 
 	// prog is the run-scoped progress reporter and cost accountant. Created
 	// in applyDefaults; all stderr writing goes through it.
@@ -78,6 +89,11 @@ func (o *Options) applyDefaults() {
 	}
 	if o.Backend == nil {
 		o.Backend = &claudeBackend{binary: o.Binary, model: o.Model, timeout: o.Timeout}
+	}
+	if o.Jobs == 0 {
+		o.Jobs = defaultJobs
+	} else if o.Jobs < 0 {
+		o.Jobs = 1
 	}
 	if o.prog == nil {
 		o.prog = newProgress(o.Stderr)
@@ -139,82 +155,177 @@ func annotateFull(ctx context.Context, req *adiffv1.AnnotationRequest, opts *Opt
 	return w, true
 }
 
+// chunkJob is one pool item in the per-commit path: a single-commit
+// request, the unstaged pseudo-commit, or the branch overview. Jobs are
+// fully built before the pool starts, so workers only ever read them (and,
+// through them, the shared request messages).
+type chunkJob struct {
+	req  *adiffv1.AnnotationRequest
+	kind promptKind
+	// commit is set on single-commit jobs and identifies the annotation to
+	// extract from the reply; nil for unstaged and overview jobs.
+	commit *adiffv1.CommitInput
+}
+
+// chunkResult is one chunk job's resolved outcome. A false ok has already
+// produced its stderr note in the worker; assembly only needs to mark the
+// walkthrough incomplete.
+type chunkResult struct {
+	annotation *adiffv1.CommitAnnotation // commit and unstaged jobs
+	overview   string                    // overview job
+	ok         bool
+}
+
+// run executes one chunk job to completion: the backend call with its
+// retry, the identity checks against the reply, and the failure notes. All
+// notes route through the progress mutex, so emitting them from concurrent
+// pool workers is safe.
+func (j chunkJob) run(ctx context.Context, opts *Options) chunkResult {
+	w, err := callWithRetry(ctx, j.req, opts, j.kind)
+	if j.kind == kindOverview {
+		if err != nil {
+			opts.notef("branch overview annotation failed after retry: %v", err)
+			return chunkResult{}
+		}
+		return chunkResult{ok: true, overview: w.GetOverview()}
+	}
+	if j.commit != nil {
+		if err != nil {
+			opts.notef("annotation for commit %s failed after retry: %v; rendering it unannotated", j.commit.GetShortSha(), err)
+			return chunkResult{}
+		}
+		if ca := findCommit(w, j.commit.GetShortSha()); ca != nil {
+			return chunkResult{ok: true, annotation: ca}
+		}
+		opts.notef("reply for commit %s contained no matching annotation; rendering it unannotated", j.commit.GetShortSha())
+		return chunkResult{}
+	}
+	switch {
+	case err != nil:
+		opts.notef("annotation for unstaged changes failed after retry: %v; rendering them unannotated", err)
+		return chunkResult{}
+	case w.GetUnstaged() != nil:
+		return chunkResult{ok: true, annotation: w.GetUnstaged()}
+	default:
+		opts.notef("reply for unstaged changes contained no annotation; rendering them unannotated")
+		return chunkResult{}
+	}
+}
+
+// runChunkPool executes the jobs with up to opts.Jobs workers pulling
+// indices from an ordered feed, each writing its result into the slot
+// matching its job index. With Jobs=1 the single worker drains the feed in
+// request order, which is exactly the old serial behavior. Progress shows
+// completions; the counter is monotonic because the increment and the phase
+// update share one mutex. Once ctx is cancelled, workers stop running the
+// jobs they pick up (the call in flight honors ctx itself), and the skipped
+// jobs resolve as failed.
+func runChunkPool(ctx context.Context, jobs []chunkJob, opts *Options) []chunkResult {
+	results := make([]chunkResult, len(jobs))
+	total := len(jobs)
+
+	var mu sync.Mutex
+	done := 0
+	opts.prog.setPhase(fmt.Sprintf("annotating commits (0/%d done)", total))
+
+	feed := make(chan int)
+	var wg sync.WaitGroup
+	for range min(opts.Jobs, total) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for idx := range feed {
+				if ctx.Err() == nil {
+					results[idx] = jobs[idx].run(ctx, opts)
+				}
+				mu.Lock()
+				done++
+				opts.prog.setPhase(fmt.Sprintf("annotating commits (%d/%d done)", done, total))
+				mu.Unlock()
+			}
+		}()
+	}
+	for idx := range jobs {
+		feed <- idx
+	}
+	close(feed)
+	wg.Wait()
+	return results
+}
+
 // annotatePerCommit annotates each commit lacking an entry in reuse (keyed by
-// commit index; the unstaged pseudo-commit is index -1), then requests the
-// branch overview, and assembles the Walkthrough. Both the size-based
-// chunking fallback and incremental cache reuse go through here, so the
-// overview is always regenerated on a partial cache hit.
+// commit index; the unstaged pseudo-commit is index -1) plus the branch
+// overview through a pool of up to Options.Jobs concurrent backend calls,
+// and assembles the Walkthrough in request order regardless of completion
+// order, so the output is deterministic. Both the size-based chunking
+// fallback and incremental cache reuse go through here, so the overview is
+// always regenerated on a partial cache hit.
 func annotatePerCommit(ctx context.Context, req *adiffv1.AnnotationRequest, opts *Options, reuse map[int]*adiffv1.CommitAnnotation) (*adiffv1.Walkthrough, bool) {
+	var jobs []chunkJob
+	for i, ci := range req.GetCommits() {
+		if reuse[i] != nil {
+			continue
+		}
+		jobs = append(jobs, chunkJob{
+			kind:   kindCommit,
+			commit: ci,
+			req: &adiffv1.AnnotationRequest{
+				Branch:  req.GetBranch(),
+				BaseRef: req.GetBaseRef(),
+				Commits: []*adiffv1.CommitInput{ci},
+			},
+		})
+	}
+	if req.GetUnstaged() != nil && reuse[-1] == nil {
+		jobs = append(jobs, chunkJob{
+			kind: kindCommit,
+			req: &adiffv1.AnnotationRequest{
+				Branch:   req.GetBranch(),
+				BaseRef:  req.GetBaseRef(),
+				Unstaged: req.GetUnstaged(),
+			},
+		})
+	}
+	// overviewRequest clones and strips the request up front, before any
+	// worker can be reading it.
+	jobs = append(jobs, chunkJob{kind: kindOverview, req: overviewRequest(req)})
+
+	results := runChunkPool(ctx, jobs, opts)
+
+	// Assembly in request order: jobs were built in request order, so a
+	// cursor over results pairs each miss with its outcome.
 	complete := true
 	out := &adiffv1.Walkthrough{}
-
-	// Phase counts cover only commits actually being annotated; cached
-	// reuse is invisible to the k/N progression.
-	fresh := 0
-	for i := range req.GetCommits() {
-		if reuse[i] == nil {
-			fresh++
-		}
+	next := 0
+	take := func() chunkResult {
+		r := results[next]
+		next++
+		return r
 	}
-	k := 0
-
-	for i, ci := range req.GetCommits() {
+	for i := range req.GetCommits() {
 		if ca := reuse[i]; ca != nil {
 			out.Commits = append(out.Commits, ca)
 			continue
 		}
-		k++
-		opts.prog.setPhase(fmt.Sprintf("annotating commit %d/%d (%s)", k, fresh, ci.GetShortSha()))
-		sub := &adiffv1.AnnotationRequest{
-			Branch:  req.GetBranch(),
-			BaseRef: req.GetBaseRef(),
-			Commits: []*adiffv1.CommitInput{ci},
-		}
-		w, err := callWithRetry(ctx, sub, opts, kindCommit)
-		if err != nil {
-			opts.notef("annotation for commit %s failed after retry: %v; rendering it unannotated", ci.GetShortSha(), err)
-			complete = false
-			continue
-		}
-		if ca := findCommit(w, ci.GetShortSha()); ca != nil {
-			out.Commits = append(out.Commits, ca)
+		if r := take(); r.ok {
+			out.Commits = append(out.Commits, r.annotation)
 		} else {
-			opts.notef("reply for commit %s contained no matching annotation; rendering it unannotated", ci.GetShortSha())
 			complete = false
 		}
 	}
-
 	if req.GetUnstaged() != nil {
 		if ca := reuse[-1]; ca != nil {
 			out.Unstaged = ca
+		} else if r := take(); r.ok {
+			out.Unstaged = r.annotation
 		} else {
-			opts.prog.setPhase("annotating unstaged changes...")
-			sub := &adiffv1.AnnotationRequest{
-				Branch:   req.GetBranch(),
-				BaseRef:  req.GetBaseRef(),
-				Unstaged: req.GetUnstaged(),
-			}
-			w, err := callWithRetry(ctx, sub, opts, kindCommit)
-			switch {
-			case err != nil:
-				opts.notef("annotation for unstaged changes failed after retry: %v; rendering them unannotated", err)
-				complete = false
-			case w.GetUnstaged() != nil:
-				out.Unstaged = w.GetUnstaged()
-			default:
-				opts.notef("reply for unstaged changes contained no annotation; rendering them unannotated")
-				complete = false
-			}
+			complete = false
 		}
 	}
-
-	opts.prog.setPhase("generating overview...")
-	ow, err := callWithRetry(ctx, overviewRequest(req), opts, kindOverview)
-	if err != nil {
-		opts.notef("branch overview annotation failed after retry: %v", err)
-		complete = false
+	if r := take(); r.ok {
+		out.Overview = r.overview
 	} else {
-		out.Overview = ow.GetOverview()
+		complete = false
 	}
 
 	if out.GetOverview() == "" && len(out.GetCommits()) == 0 && out.GetUnstaged() == nil {
