@@ -50,6 +50,9 @@ type Options struct {
 	// $ADIFF_CACHE_DIR, then os.UserCacheDir()/adiff.
 	CacheDir string
 	// Stderr receives progress and validation notes. Nil means os.Stderr.
+	// The animated in-place spinner appears only when this is os.Stderr
+	// attached to a terminal; any other writer (a test buffer, a pipe) gets
+	// one plain line per phase instead, so tests always see plain mode.
 	Stderr io.Writer
 	// Binary is the claude executable name or path. Empty means "claude",
 	// resolved via PATH.
@@ -57,6 +60,10 @@ type Options struct {
 	// Backend overrides the claude CLI backend, for tests or alternative
 	// implementations.
 	Backend Backend
+
+	// prog is the run-scoped progress reporter and cost accountant. Created
+	// in applyDefaults; all stderr writing goes through it.
+	prog *progress
 }
 
 func (o *Options) applyDefaults() {
@@ -72,10 +79,18 @@ func (o *Options) applyDefaults() {
 	if o.Backend == nil {
 		o.Backend = &claudeBackend{binary: o.Binary, model: o.Model, timeout: o.Timeout}
 	}
+	if o.prog == nil {
+		o.prog = newProgress(o.Stderr)
+	}
 }
 
-// notef writes one prefixed note line to the configured stderr.
+// notef writes one prefixed note line to the configured stderr, routed
+// through the progress reporter so it never collides with the spinner.
 func (o *Options) notef(format string, args ...any) {
+	if o.prog != nil {
+		o.prog.notef(format, args...)
+		return
+	}
 	fmt.Fprintf(o.Stderr, "adiff: "+format+"\n", args...)
 }
 
@@ -83,10 +98,12 @@ func (o *Options) notef(format string, args ...any) {
 // after the retry; the caller then renders unannotated with a warning banner.
 func Run(ctx context.Context, branch *gitdiff.Branch, opts Options) (*adiffv1.Walkthrough, error) {
 	opts.applyDefaults()
+	defer opts.prog.finish()
 	req := buildRequest(branch)
 
 	c := openCache(&opts)
 	if w := c.exactHit(req, &opts); w != nil {
+		opts.prog.markCached()
 		return w, nil
 	}
 
@@ -113,6 +130,7 @@ func annotateFull(ctx context.Context, req *adiffv1.AnnotationRequest, opts *Opt
 		opts.notef("diff is %d bytes (over the %d-byte limit); annotating per-commit", size, chunkThreshold)
 		return annotatePerCommit(ctx, req, opts, nil)
 	}
+	opts.prog.setPhase("annotating branch...")
 	w, err := callWithRetry(ctx, req, opts, kindFull)
 	if err != nil {
 		opts.notef("annotation failed after retry: %v; rendering unannotated", err)
@@ -130,11 +148,23 @@ func annotatePerCommit(ctx context.Context, req *adiffv1.AnnotationRequest, opts
 	complete := true
 	out := &adiffv1.Walkthrough{}
 
+	// Phase counts cover only commits actually being annotated; cached
+	// reuse is invisible to the k/N progression.
+	fresh := 0
+	for i := range req.GetCommits() {
+		if reuse[i] == nil {
+			fresh++
+		}
+	}
+	k := 0
+
 	for i, ci := range req.GetCommits() {
 		if ca := reuse[i]; ca != nil {
 			out.Commits = append(out.Commits, ca)
 			continue
 		}
+		k++
+		opts.prog.setPhase(fmt.Sprintf("annotating commit %d/%d (%s)", k, fresh, ci.GetShortSha()))
 		sub := &adiffv1.AnnotationRequest{
 			Branch:  req.GetBranch(),
 			BaseRef: req.GetBaseRef(),
@@ -158,6 +188,7 @@ func annotatePerCommit(ctx context.Context, req *adiffv1.AnnotationRequest, opts
 		if ca := reuse[-1]; ca != nil {
 			out.Unstaged = ca
 		} else {
+			opts.prog.setPhase("annotating unstaged changes...")
 			sub := &adiffv1.AnnotationRequest{
 				Branch:   req.GetBranch(),
 				BaseRef:  req.GetBaseRef(),
@@ -177,6 +208,7 @@ func annotatePerCommit(ctx context.Context, req *adiffv1.AnnotationRequest, opts
 		}
 	}
 
+	opts.prog.setPhase("generating overview...")
 	ow, err := callWithRetry(ctx, overviewRequest(req), opts, kindOverview)
 	if err != nil {
 		opts.notef("branch overview annotation failed after retry: %v", err)
@@ -209,11 +241,14 @@ func invokeOnce(ctx context.Context, req *adiffv1.AnnotationRequest, opts *Optio
 	if err != nil {
 		return nil, err
 	}
-	reply, err := opts.Backend.Complete(ctx, prompt)
+	res, err := opts.Backend.Complete(ctx, prompt)
+	// Every backend invocation counts toward the cost summary, failures and
+	// retries included: a failed call may still have been paid for.
+	opts.prog.recordCall(res.CostUSD)
 	if err != nil {
 		return nil, err
 	}
-	w, err := parseWalkthrough(reply)
+	w, err := parseWalkthrough(res.Text)
 	if err != nil {
 		return nil, err
 	}

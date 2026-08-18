@@ -10,12 +10,23 @@ import (
 	"time"
 )
 
+// Result is one backend call's outcome: the reply text plus what the call
+// cost. Cost is reported even alongside an error when the transport got far
+// enough to price the call (a failed call may still have been paid for).
+type Result struct {
+	// Text is the raw reply, without any transport envelope.
+	Text string
+	// CostUSD is the call's cost in US dollars, from the claude envelope's
+	// total_cost_usd. Zero when the backend could not report one.
+	CostUSD float64
+}
+
 // Backend produces a raw reply for an assembled prompt. Implementations must
 // return the reply text only (not any transport envelope); the caller parses
 // it as a Walkthrough. The interface is call-shaped, not branch-shaped, so it
 // serves single-shot, per-commit, and overview requests alike.
 type Backend interface {
-	Complete(ctx context.Context, prompt string) (string, error)
+	Complete(ctx context.Context, prompt string) (Result, error)
 }
 
 // claudeBackend shells out to `claude -p` (Claude Code headless), reusing the
@@ -29,16 +40,18 @@ type claudeBackend struct {
 
 // claudeEnvelope is the subset of the `--output-format json` result object
 // that adiff consumes. Observed shape (claude CLI, 2026-08): a single JSON
-// object with "type":"result", "subtype":"success", "is_error", and the reply
-// text in "result", alongside usage metadata adiff ignores.
+// object with "type":"result", "subtype":"success", "is_error", the reply
+// text in "result", and the call's cost in "total_cost_usd" (present on both
+// success and error envelopes), alongside usage metadata adiff ignores.
 type claudeEnvelope struct {
-	Type    string `json:"type"`
-	Subtype string `json:"subtype"`
-	IsError bool   `json:"is_error"`
-	Result  string `json:"result"`
+	Type         string  `json:"type"`
+	Subtype      string  `json:"subtype"`
+	IsError      bool    `json:"is_error"`
+	Result       string  `json:"result"`
+	TotalCostUSD float64 `json:"total_cost_usd"`
 }
 
-func (b *claudeBackend) Complete(ctx context.Context, prompt string) (string, error) {
+func (b *claudeBackend) Complete(ctx context.Context, prompt string) (Result, error) {
 	ctx, cancel := context.WithTimeout(ctx, b.timeout)
 	defer cancel()
 
@@ -54,24 +67,27 @@ func (b *claudeBackend) Complete(ctx context.Context, prompt string) (string, er
 
 	if err := cmd.Run(); err != nil {
 		if ctx.Err() != nil {
-			return "", fmt.Errorf("%s timed out after %s: %w", b.binary, b.timeout, ctx.Err())
+			return Result{}, fmt.Errorf("%s timed out after %s: %w", b.binary, b.timeout, ctx.Err())
 		}
 		msg := strings.TrimSpace(stderr.String())
 		if msg == "" {
 			msg = strings.TrimSpace(stdout.String())
 		}
-		return "", fmt.Errorf("running %s: %w: %s", b.binary, err, msg)
+		return Result{}, fmt.Errorf("running %s: %w: %s", b.binary, err, msg)
 	}
 
 	var env claudeEnvelope
 	if err := json.Unmarshal(stdout.Bytes(), &env); err != nil {
-		return "", fmt.Errorf("parsing %s output envelope: %w", b.binary, err)
+		return Result{}, fmt.Errorf("parsing %s output envelope: %w", b.binary, err)
 	}
+	// From here the envelope parsed, so its cost is real spend even on error
+	// paths; return it alongside the error so the caller can account for it.
+	cost := Result{CostUSD: env.TotalCostUSD}
 	if env.IsError {
-		return "", fmt.Errorf("%s reported an error result (subtype %q): %s", b.binary, env.Subtype, env.Result)
+		return cost, fmt.Errorf("%s reported an error result (subtype %q): %s", b.binary, env.Subtype, env.Result)
 	}
 	if env.Result == "" {
-		return "", fmt.Errorf("%s returned an empty result", b.binary)
+		return cost, fmt.Errorf("%s returned an empty result", b.binary)
 	}
-	return env.Result, nil
+	return Result{Text: env.Result, CostUSD: env.TotalCostUSD}, nil
 }
