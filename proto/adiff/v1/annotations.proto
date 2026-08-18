@@ -1,0 +1,221 @@
+// adiff.v1 is the annotation contract between adiff and Claude.
+//
+// adiff collects a branch's diff, serializes an AnnotationRequest to JSON
+// (protojson), and embeds it in a prompt together with this file as the schema
+// reference. Claude replies with exactly one JSON object that must parse as a
+// Walkthrough via strict protojson unmarshalling: unknown fields are rejected,
+// so the reply may contain only fields defined here, spelled in protojson's
+// lowerCamelCase form (e.g. "shortSha", "hunkIndex", "endLine").
+//
+// Annotations are metadata keyed to structures adiff already discovered.
+// Nothing in a Walkthrough can add, remove, or alter diff content; entries
+// that do not match the request (unknown SHAs, paths, or hunk indexes) are
+// dropped, and unannotated hunks still render.
+
+syntax = "proto3";
+
+package adiff.v1;
+
+option go_package = "github.com/willfindlay/adiff/gen/adiff/v1;adiffv1";
+
+// AnnotationRequest is everything adiff sends: the identity of the branch and
+// the full diff content to annotate, organized commit by commit.
+message AnnotationRequest {
+  // Name of the branch being walked through (e.g. "pr/will/add-auth").
+  string branch = 1;
+
+  // The base ref the branch is compared against (e.g. "origin/main"). The
+  // diff covers merge-base(base_ref, HEAD)..HEAD.
+  string base_ref = 2;
+
+  // The branch's commits in chronological order, oldest first. The reply's
+  // CommitAnnotation list should follow the same order.
+  repeated CommitInput commits = 3;
+
+  // Uncommitted work (staged, unstaged, and untracked changes), if any.
+  // Represented as a pseudo-commit whose short_sha is "" and whose subject
+  // and body are empty. Absent when the working tree is clean.
+  CommitInput unstaged = 4;
+}
+
+// CommitInput is one commit's message and complete diff.
+message CommitInput {
+  // Abbreviated commit hash (e.g. "a1b2c3d"). Empty string identifies the
+  // unstaged pseudo-commit.
+  string short_sha = 1;
+
+  // First line of the commit message.
+  string subject = 2;
+
+  // Rest of the commit message after the subject, possibly empty.
+  string body = 3;
+
+  // Every file the commit touches, each with its full hunk content.
+  repeated FileInput files = 4;
+}
+
+// FileInput is one changed file within a commit.
+message FileInput {
+  // Path of the file relative to the repository root. For renames this is the
+  // new path.
+  string path = 1;
+
+  // How the commit changed this file.
+  FileStatus status = 2;
+
+  // True when adiff's own heuristics (lockfile names, "Code generated"
+  // markers, vendored paths) already classified the file as generated. A
+  // FileAnnotation may additionally mark files SKIP_GENERATED that adiff
+  // missed, but must then supply skip_reason.
+  bool detected_generated = 3;
+
+  // The file's hunks in diff order. Hunk content is included verbatim;
+  // annotations reference hunks by their index here.
+  repeated HunkInput hunks = 4;
+}
+
+// FileStatus is how a commit changed a file, derived from the diff headers.
+enum FileStatus {
+  // Never sent; present only to satisfy proto3's zero-value requirement.
+  FILE_STATUS_UNSPECIFIED = 0;
+
+  // The file is new in this commit.
+  FILE_STATUS_ADDED = 1;
+
+  // The file was deleted by this commit.
+  FILE_STATUS_DELETED = 2;
+
+  // The file existed before and its content changed.
+  FILE_STATUS_MODIFIED = 3;
+
+  // The file was renamed (possibly with content changes).
+  FILE_STATUS_RENAMED = 4;
+
+  // The file is binary; no textual hunks are available.
+  FILE_STATUS_BINARY = 5;
+}
+
+// HunkInput is one contiguous change region in unified-diff format.
+message HunkInput {
+  // Position of this hunk within its file, starting at 0 and increasing in
+  // diff order. HunkAnnotation.hunk_index must equal one of these values.
+  int32 index = 1;
+
+  // The "@@ -old,+new @@" header line for this hunk.
+  string header = 2;
+
+  // The full hunk body in unified format: one line per diff line, each
+  // prefixed with '+', '-', or ' ' (context). Segment.end_line offsets count
+  // these lines, starting at 1.
+  string content = 3;
+}
+
+// Walkthrough is the complete reply: one branch overview plus per-commit
+// annotations. It is the only message Claude produces.
+message Walkthrough {
+  // Branch-level opening paragraph: what the branch accomplishes as a whole
+  // and how its commits build toward that.
+  string overview = 1;
+
+  // Annotations for the request's commits, ideally in the same oldest-first
+  // order. Commits may be omitted (they render unannotated), but an entry
+  // whose short_sha matches no CommitInput is dropped.
+  repeated CommitAnnotation commits = 2;
+
+  // Annotation for the unstaged pseudo-commit, if the request included one.
+  // Its short_sha must be "".
+  CommitAnnotation unstaged = 3;
+}
+
+// CommitAnnotation is the editorial layer for one commit: an intent paragraph
+// plus per-file annotations.
+message CommitAnnotation {
+  // Must exactly match the short_sha of a CommitInput from the request; use
+  // "" when annotating the unstaged pseudo-commit. Non-matching entries are
+  // dropped.
+  string short_sha = 1;
+
+  // The commit paragraph: what the commit intends, drawn from its message and
+  // diff, and where it sits in the arc of the branch. Rendered before the
+  // commit's files.
+  string intent = 2;
+
+  // Non-empty only when the commit message claims something its diff does not
+  // do, or the diff does something the message does not mention. Leave empty
+  // when message and diff agree. Mismatches are signal for reviewers of
+  // LLM-generated work, so state the disagreement plainly.
+  string discrepancy = 3;
+
+  // Annotations for the commit's files. Files may be omitted (they render
+  // unannotated); entries whose path matches no FileInput of this commit are
+  // dropped.
+  repeated FileAnnotation files = 4;
+}
+
+// FileAnnotation is the editorial layer for one file within a commit.
+message FileAnnotation {
+  // Must exactly match the path of a FileInput in the corresponding
+  // CommitInput. Non-matching entries are dropped.
+  string path = 1;
+
+  // Whether to render the file's hunks or suppress them as generated output.
+  FileTreatment treatment = 2;
+
+  // Why the file is considered generated and what caused it to change.
+  // Required when treatment is FILE_TREATMENT_SKIP_GENERATED: a skip on a
+  // file adiff did not itself detect as generated is honored only if this is
+  // non-empty. Leave empty otherwise.
+  string skip_reason = 3;
+
+  // Optional whole-file annotation, rendered under the file heading. Most
+  // useful for added or deleted files, which have a single body instead of
+  // hunks.
+  string note = 4;
+
+  // Annotations for the file's hunks. Hunks may be omitted (they render
+  // unannotated); entries whose hunk_index matches no HunkInput are dropped.
+  repeated HunkAnnotation hunks = 5;
+}
+
+// FileTreatment selects how a file's content is rendered.
+enum FileTreatment {
+  // Never sent; present only to satisfy proto3's zero-value requirement.
+  FILE_TREATMENT_UNSPECIFIED = 0;
+
+  // Render the file's hunks in full. The default choice for real code.
+  FILE_TREATMENT_RENDER = 1;
+
+  // Suppress hunk content: the file renders as a heading, a diffstat, and
+  // skip_reason. Only for generated output (lockfiles, vendored code,
+  // build artifacts) whose content is noise for a human reviewer.
+  FILE_TREATMENT_SKIP_GENERATED = 2;
+}
+
+// HunkAnnotation attaches annotated segments to one hunk.
+message HunkAnnotation {
+  // Must equal the index of a HunkInput in the matching FileInput.
+  // Non-matching entries are dropped.
+  int32 hunk_index = 1;
+
+  // The hunk's segments in order, together covering the hunk from top to
+  // bottom. A short hunk typically has a single segment with end_line unset;
+  // long hunks are split at logical seams, roughly every 35 lines.
+  repeated Segment segments = 2;
+}
+
+// Segment is one contiguous slice of a hunk plus the annotation rendered
+// beneath it.
+message Segment {
+  // 1-based line offset into the hunk body (counting the lines of
+  // HunkInput.content, not file line numbers) at which this segment ends,
+  // inclusive. Each segment starts where the previous one ended, so offsets
+  // must be strictly increasing; offsets outside the hunk are clamped. The
+  // last segment may omit end_line to run to the end of the hunk.
+  int32 end_line = 1;
+
+  // The annotation for this segment: what it does, why it is necessary, and
+  // what other hunks or commits it relates to (named by file path or short
+  // SHA). Descriptive and connective, not judgmental; one short sentence for
+  // trivial segments. Rendered in dim italics directly beneath the segment.
+  string annotation = 2;
+}
