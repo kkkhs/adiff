@@ -1,0 +1,24 @@
+diff --git a/gone.txt b/gone.txt
+deleted file mode 100644
+index 290a7fd..0000000
+--- a/gone.txt
++++ /dev/null
+@@ -1,2 +0,0 @@
+-to be deleted
+-second line
+diff --git a/a.txt b/renamed.txt
+similarity index 83%
+rename from a.txt
+rename to renamed.txt
+index dee8c23..e2f4e66 100644
+--- a/a.txt
++++ b/renamed.txt
+@@ -2,7 +2,7 @@ line1
+ line2 changed
+ line3
+ line4
+-line5
++line5 renamed
+ line6
+ line7
+ line8

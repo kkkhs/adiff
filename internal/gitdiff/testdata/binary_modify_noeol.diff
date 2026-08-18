@@ -1,0 +1,13 @@
+diff --git a/blob.bin b/blob.bin
+index 01cf9d6..fa788c2 100644
+Binary files a/blob.bin and b/blob.bin differ
+diff --git a/noeol.txt b/noeol.txt
+index d33b21f..7dac40f 100644
+--- a/noeol.txt
++++ b/noeol.txt
+@@ -1 +1,2 @@
+-no trailing newline here
+\ No newline at end of file
++no trailing newline here
++still no trailing newline
+\ No newline at end of file
