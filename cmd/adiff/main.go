@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 	"syscall"
 
 	"golang.org/x/term"
@@ -21,12 +22,14 @@ import (
 
 type options struct {
 	baseRef  string
-	prNumber int // > 0 means pr mode
+	headRef  string // non-empty means range mode (baseRef..headRef)
+	prNumber int    // > 0 means pr mode
 	annotate string
 	model    string
 	color    string
 	noPager  bool
 	refresh  bool
+	jobs     int
 }
 
 func main() {
@@ -37,9 +40,11 @@ func run(args []string) int {
 	fs := flag.NewFlagSet("adiff", flag.ExitOnError)
 	fs.Usage = func() {
 		fmt.Fprintf(fs.Output(), "usage: adiff [flags] [<base-ref>]\n")
+		fmt.Fprintf(fs.Output(), "       adiff [flags] <a>..<b>\n")
 		fmt.Fprintf(fs.Output(), "       adiff [flags] pr <number>\n\n")
 		fmt.Fprintf(fs.Output(), "Render the current branch against its merge base as an annotated walkthrough,\n")
-		fmt.Fprintf(fs.Output(), "or a GitHub pull request resolved via gh.\n\n")
+		fmt.Fprintf(fs.Output(), "an explicit commit range (head b against merge-base(a, b)), or a GitHub pull\n")
+		fmt.Fprintf(fs.Output(), "request resolved via gh.\n\n")
 		fs.PrintDefaults()
 	}
 
@@ -49,6 +54,7 @@ func run(args []string) int {
 	fs.StringVar(&opts.color, "color", "auto", "colorize output: auto, always, or never")
 	fs.BoolVar(&opts.noPager, "no-pager", false, "do not pipe output through a pager")
 	fs.BoolVar(&opts.refresh, "refresh", false, "re-annotate even when a cached walkthrough exists")
+	fs.IntVar(&opts.jobs, "jobs", 0, "concurrent annotation requests in per-commit mode (default 4)")
 
 	pos, ok := parseInterleaved(fs, args)
 	if !ok {
@@ -72,6 +78,10 @@ func run(args []string) int {
 		fmt.Fprintf(os.Stderr, "adiff: invalid annotate mode %q (want auto, always, or never)\n", opts.annotate)
 		return 2
 	}
+	if opts.jobs < 0 {
+		fmt.Fprintf(os.Stderr, "adiff: invalid --jobs value %d (want zero or a positive count)\n", opts.jobs)
+		return 2
+	}
 
 	var branch *gitdiff.Branch
 	if opts.prNumber > 0 {
@@ -84,6 +94,16 @@ func run(args []string) int {
 		defer cleanup()
 		if len(branch.Commits) == 0 {
 			fmt.Fprintf(os.Stderr, "adiff: nothing to show: PR #%d has no commits beyond %s\n", opts.prNumber, branch.BaseRef)
+			return 1
+		}
+	} else if opts.headRef != "" {
+		branch, err = gitdiff.CollectRange("", opts.baseRef, opts.headRef)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "adiff: %v\n", err)
+			return 1
+		}
+		if len(branch.Commits) == 0 {
+			fmt.Fprintf(os.Stderr, "adiff: nothing to show: %s has no commits beyond merge-base with %s\n", opts.headRef, opts.baseRef)
 			return 1
 		}
 	} else {
@@ -151,8 +171,8 @@ func parseInterleaved(fs *flag.FlagSet, args []string) (positionals []string, ok
 }
 
 // applyPositionals interprets the positional arguments: nothing, one base
-// ref, or the `pr <number>` form. Returns 0 to proceed or the exit code for
-// a usage error.
+// ref, a two-dot commit range, or the `pr <number>` form. Returns 0 to
+// proceed or the exit code for a usage error.
 func applyPositionals(fs *flag.FlagSet, opts *options, pos []string) int {
 	usageErr := func(format string, args ...any) int {
 		fmt.Fprintf(os.Stderr, "adiff: "+format+"\n", args...)
@@ -173,7 +193,18 @@ func applyPositionals(fs *flag.FlagSet, opts *options, pos []string) int {
 	switch len(pos) {
 	case 0:
 	case 1:
-		opts.baseRef = pos[0]
+		if !strings.Contains(pos[0], "..") {
+			opts.baseRef = pos[0]
+			break
+		}
+		if strings.Contains(pos[0], "...") {
+			return usageErr("three-dot ranges are not supported; use a..b (two dots)")
+		}
+		a, b, _ := strings.Cut(pos[0], "..")
+		if a == "" || b == "" {
+			return usageErr("range %q must name both sides as <a>..<b>", pos[0])
+		}
+		opts.baseRef, opts.headRef = a, b
 	default:
 		return usageErr("at most one base ref argument is allowed")
 	}
@@ -196,6 +227,7 @@ func runAnnotation(branch *gitdiff.Branch, opts options) (wt *adiffv1.Walkthroug
 	wt, err := annotate.Run(context.Background(), branch, annotate.Options{
 		Model:   opts.model,
 		Refresh: opts.refresh,
+		Jobs:    opts.jobs,
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "adiff: annotation failed: %v\n", err)
