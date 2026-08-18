@@ -28,6 +28,11 @@ One line per judgment call: what was decided, why, what was rejected.
   landed commits (recovered from the reflog; final history re-created cleanly). Rule
   going forward: every fixture git invocation in agent prompts and tests must pin its
   working directory explicitly (git -C or cmd.Dir).
+- 2026-08-18: gitdiff models binary as a bool orthogonal to the four-way status
+  instead of the spec's fifth status value: a binary file is also
+  added/deleted/renamed, and annotate can map the flag to the proto BINARY status.
+- 2026-08-18: `git show <sha>:<path>` from the spec's command list went unused; the
+  parsed diff already carries everything downstream layers need.
 - 2026-08-18: Base ref is a positional argument only; no separate --base flag. The
   plan's product requirements specify a positional arg while the commit list mentions a
   --base flag; one knob avoids duplicate configuration. Rejected supporting both.

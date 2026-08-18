@@ -6,9 +6,9 @@ gates (build, test, lint) and pasted the evidence below.
 
 ## Tasks
 
-- [ ] 1. chore: scaffold module and build tooling
-- [ ] 2. feat(gitdiff): collect branch data and parse unified diffs
-- [ ] 3. test(gitdiff): fixture-repo and parser tests
+- [x] 1. chore: scaffold module and build tooling (2f1d62a)
+- [x] 2. feat(gitdiff): collect branch data and parse unified diffs (5d6beb0)
+- [x] 3. test(gitdiff): fixture-repo and parser tests (70dfd9b)
 - [x] 4. feat(proto): define the adiff.v1 annotation API (e1f6632)
 - [ ] 5. feat(render): ANSI walkthrough renderer
 - [ ] 6. test(render): golden-file rendering tests
@@ -60,3 +60,24 @@ rejects unknown fields with a useful error string.
 Field numbers audited against the PLAN.md sketch by the orchestrator: exact
 match on every message. Deviations (buf-standard enum names, CommitInput for
 the unstaged field, 0-based hunk indexes) logged in DECISIONS.md.
+
+### Tasks 2+3: gitdiff (verified by orchestrator 2026-08-18)
+
+```
+$ go test -race -count=1 ./internal/gitdiff/...
+ok  	github.com/willfindlay/adiff/internal/gitdiff	1.121s
+test=0
+$ gofmt -l internal cmd
+fmt=0 (empty)
+$ go build ./...
+BUILD_OK
+$ golangci-lint run ./...
+0 issues.  lint=0
+```
+
+Orchestrator review found one bug in the agent's delivery: untracked files
+were read relative to the invocation directory, but git status paths are
+repo-root-relative, so Collect from a repo subdirectory failed. Regression
+test written first (failed with "open .../sub/notes.txt: no such file"),
+then fixed by resolving rev-parse --show-toplevel. Test gate demonstrably
+bites (red before fix, green after).
