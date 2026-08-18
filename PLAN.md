@@ -217,9 +217,16 @@ no prose, no code fences"), and the .proto text itself as the schema reference. 
 `--output-format json` and extract the result text; strip a stray code fence if one
 appears anyway.
 
-On unmarshal or validation failure, retry once with the error message appended to the
-prompt. On second failure, return nil and let main render unannotated with the warning
-banner. Configurable timeout (default generous, several minutes for large branches;
+On unmarshal failure, do not re-send the request: the diff did not change and the
+editorial work is already done, only the serialization is broken. Retry once with a
+repair prompt containing only the broken reply verbatim, the parse error, and the
+.proto schema, instructing the model to return the same content as one corrected JSON
+object (no AnnotationRequest, no diff content), so the retry's input cost is the reply
+plus the schema instead of the whole diff. The repaired reply goes through the same
+strict parse and validation as any other. On second failure, return nil and let main
+render unannotated with the warning banner. (Repair-based retry replaced full-resend
+retry on 2026-08-18 after a real-world proto syntax error showed a one-character
+mistake doubling a run's input cost.) Configurable timeout (default generous, several minutes for large branches;
 the run is interactive but the user asked for this). `--model` passes through to
 `claude --model`. `--annotate=never` skips the call entirely (fast plain walkthrough,
 also the rendering-development workflow).
@@ -416,6 +423,15 @@ do not trust remembered versions.
     plumbed, README-facing stderr behavior.
 
 20. `docs: README for pr mode, progress, cost, and model selection`
+
+21. `feat(annotate): repair-based retry`
+    The repair prompt specced above: parse failures retry with the broken reply, the
+    error, and the schema only, never the full request.
+
+22. `test(annotate): repair retry tests`
+    Stub tests asserting the second call's prompt contains the broken reply and error
+    but not the request JSON or hunk content, that a repaired reply parses/validates
+    normally, and that a failed repair still falls back to nil.
 
 ## Follow-ups (explicitly not v1)
 

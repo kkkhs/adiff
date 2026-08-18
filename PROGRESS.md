@@ -29,6 +29,8 @@ Pre-release additions (2026-08-18):
 - [ ] 18. test(pr): stub-gh resolution tests
 - [ ] 19. feat: wire pr mode, model env, and annotation reporting in main
 - [ ] 20. docs: README for pr mode, progress, cost, and model selection
+- [ ] 21. feat(annotate): repair-based retry
+- [ ] 22. test(annotate): repair retry tests
 
 Wave A (parallel): agent F owns internal/annotate (13+14); agent G owns
 internal/gitdiff (15+16). Wave B (serial, main.go is shared): agent H owns

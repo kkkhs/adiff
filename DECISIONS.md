@@ -52,6 +52,11 @@ One line per judgment call: what was decided, why, what was rejected.
 - 2026-08-18: PR mode fetches refs/pull/<n>/head into temporary refs/adiff/ refs
   rather than checking anything out: the local worktree is never touched and
   cross-fork PRs work through the same ref namespace.
+- 2026-08-18: Retry on parse failure became a repair call (broken reply + error +
+  schema, no request) after the user hit a real proto syntax error and observed the
+  full-resend retry doubling input cost. User approved fixing pre-release. Rejected:
+  local unknown-field stripping (weakens the strict contract for little gain) and
+  deferring to v0.1.1.
 - 2026-08-18: Base ref is a positional argument only; no separate --base flag. The
   plan's product requirements specify a positional arg while the commit list mentions a
   --base flag; one knob avoids duplicate configuration. Rejected supporting both.
