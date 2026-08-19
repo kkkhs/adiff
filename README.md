@@ -1,5 +1,7 @@
 # adiff
 
+[![CI](https://github.com/willfindlay/adiff/actions/workflows/ci.yml/badge.svg)](https://github.com/willfindlay/adiff/actions/workflows/ci.yml) [![Go Reference](https://pkg.go.dev/badge/github.com/willfindlay/adiff.svg)](https://pkg.go.dev/github.com/willfindlay/adiff) [![Latest Release](https://img.shields.io/github/v/release/willfindlay/adiff)](https://github.com/willfindlay/adiff/releases/latest)
+
 adiff renders a git branch's changes as an annotated, per-commit walkthrough in the
 terminal: every commit between the merge base and HEAD, oldest first, with
 syntax-highlighted hunks, line-number gutters, and an editorial layer supplied by Claude
