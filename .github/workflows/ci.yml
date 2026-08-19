@@ -45,8 +45,9 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
-          go-version-file: go.mod
-          check-latest: true
+          # buf runs via go run and needs a newer patch release than the
+          # module's declared minimum; the test matrix keeps go.mod's floor.
+          go-version: stable
       - run: go run github.com/bufbuild/buf/cmd/buf@v1.72.0 lint
       - run: make generate
       - run: git diff --exit-code gen/ proto/
