@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"syscall"
@@ -30,6 +31,7 @@ type options struct {
 	noPager  bool
 	refresh  bool
 	jobs     int
+	version  bool
 }
 
 func main() {
@@ -55,10 +57,15 @@ func run(args []string) int {
 	fs.BoolVar(&opts.noPager, "no-pager", false, "do not pipe output through a pager")
 	fs.BoolVar(&opts.refresh, "refresh", false, "re-annotate even when a cached walkthrough exists")
 	fs.IntVar(&opts.jobs, "jobs", 0, "concurrent annotation requests in per-commit mode (default 4)")
+	fs.BoolVar(&opts.version, "version", false, "print version information and exit")
 
 	pos, ok := parseInterleaved(fs, args)
 	if !ok {
 		return 2
+	}
+	if opts.version {
+		fmt.Println(versionLine())
+		return 0
 	}
 	if code := applyPositionals(fs, &opts, pos); code != 0 {
 		return code
@@ -251,4 +258,38 @@ func colorOn(mode render.ColorMode) bool {
 
 func stdoutIsTerminal() bool {
 	return term.IsTerminal(int(os.Stdout.Fd()))
+}
+
+// versionLine builds a single-line version string from the embedded build
+// info: the module version when the binary was installed from a tagged
+// release (falling back to "(devel)"), plus the VCS revision and commit time
+// when the build recorded them.
+func versionLine() string {
+	version := "(devel)"
+	var revision, when string
+	if bi, ok := debug.ReadBuildInfo(); ok {
+		if v := bi.Main.Version; v != "" {
+			version = v
+		}
+		for _, s := range bi.Settings {
+			switch s.Key {
+			case "vcs.revision":
+				revision = s.Value
+				if len(revision) > 12 {
+					revision = revision[:12]
+				}
+			case "vcs.time":
+				when = s.Value
+			}
+		}
+	}
+	line := "adiff " + version
+	if revision != "" {
+		line += " (" + revision
+		if when != "" {
+			line += ", " + when
+		}
+		line += ")"
+	}
+	return line
 }
