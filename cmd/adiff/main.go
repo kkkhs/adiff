@@ -4,7 +4,6 @@ package main
 import (
 	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -13,6 +12,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/spf13/pflag"
 	"golang.org/x/term"
 
 	adiffv1 "github.com/willfindlay/adiff/gen/adiff/v1"
@@ -23,16 +23,28 @@ import (
 )
 
 type options struct {
-	baseRef  string
-	headRef  string // non-empty means range mode (baseRef..headRef)
-	prNumber int    // > 0 means pr mode
-	annotate string
-	model    string
-	color    string
-	noPager  bool
-	refresh  bool
-	jobs     int
-	version  bool
+	baseRef   string
+	headRef   string // non-empty means range mode (baseRef..headRef)
+	prNumber  int    // > 0 means pr mode
+	stdin     bool   // the `-` argument: read a diff from standard input
+	pathspecs []string
+	annotate  string
+	model     string
+	color     string
+	noPager   bool
+	refresh   bool
+	jobs      int
+	version   bool
+}
+
+// usageError is a bad command line: run reports it as "adiff: <msg>" above
+// the usage block and exits 2.
+type usageError struct{ msg string }
+
+func (e *usageError) Error() string { return e.msg }
+
+func usagef(format string, args ...any) error {
+	return &usageError{msg: fmt.Sprintf(format, args...)}
 }
 
 func main() {
@@ -40,38 +52,18 @@ func main() {
 }
 
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("adiff", flag.ExitOnError)
-	fs.Usage = func() {
-		fmt.Fprintf(fs.Output(), "usage: adiff [flags] [<base-ref>]\n")
-		fmt.Fprintf(fs.Output(), "       adiff [flags] <a>..<b>\n")
-		fmt.Fprintf(fs.Output(), "       adiff [flags] pr <number>\n\n")
-		fmt.Fprintf(fs.Output(), "Render the current branch against its merge base as an annotated walkthrough,\n")
-		fmt.Fprintf(fs.Output(), "an explicit commit range (head b against merge-base(a, b)), or a GitHub pull\n")
-		fmt.Fprintf(fs.Output(), "request resolved via gh.\n\n")
-		fs.PrintDefaults()
-	}
-
-	var opts options
-	fs.StringVar(&opts.annotate, "annotate", "auto", "annotate via Claude: auto, always, or never")
-	fs.StringVar(&opts.model, "model", "", "model to pass through to claude --model (default $ADIFF_MODEL)")
-	fs.StringVar(&opts.color, "color", "auto", "colorize output: auto, always, or never")
-	fs.BoolVar(&opts.noPager, "no-pager", false, "do not pipe output through a pager")
-	fs.BoolVar(&opts.refresh, "refresh", false, "re-annotate even when a cached walkthrough exists")
-	fs.IntVar(&opts.jobs, "jobs", 0, "concurrent annotation requests in per-commit mode (default 4)")
-	fs.BoolVar(&opts.version, "version", false, "print version information and exit")
-
-	fs.SetOutput(stderr)
-
-	pos, ok := parseInterleaved(fs, args)
-	if !ok {
+	opts, err := parseOptions(args, stderr)
+	if err != nil {
+		if errors.Is(err, pflag.ErrHelp) {
+			return 0 // pflag already printed the usage block
+		}
+		fmt.Fprintf(stderr, "adiff: %v\n", err)
+		printUsage(stderr)
 		return 2
 	}
 	if opts.version {
 		fmt.Fprintln(stdout, versionLine())
 		return 0
-	}
-	if code := applyPositionals(fs, &opts, stderr, pos); code != 0 {
-		return code
 	}
 	if opts.model == "" {
 		opts.model = os.Getenv("ADIFF_MODEL")
@@ -88,11 +80,6 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "adiff: invalid annotate mode %q (want auto, always, or never)\n", opts.annotate)
 		return 2
 	}
-	if opts.jobs < 0 {
-		fmt.Fprintf(stderr, "adiff: invalid --jobs value %d (want zero or a positive count)\n", opts.jobs)
-		return 2
-	}
-
 	var branch *gitdiff.Branch
 	if opts.prNumber > 0 {
 		var cleanup func()
@@ -160,45 +147,125 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// parseInterleaved parses flags allowing them to appear after positional
-// arguments (stdlib flag stops at the first non-flag): whenever parsing halts
-// at a positional, the positional is consumed and parsing resumes on the
-// remainder, so `adiff pr 7 --no-pager` works the same as
-// `adiff --no-pager pr 7`.
-func parseInterleaved(fs *flag.FlagSet, args []string) (positionals []string, ok bool) {
+// parseOptions parses the command line into options without touching git,
+// the network, or the process environment beyond flag values. A bad command
+// line comes back as an error: pflag.ErrHelp when help was requested (pflag
+// has already printed the usage block), otherwise a *usageError.
+func parseOptions(args []string, stderr io.Writer) (options, error) {
+	var opts options
+	fs := newFlagSet(&opts)
+	fs.SetOutput(stderr)
+	fs.Usage = func() { writeUsage(stderr, fs) }
+
 	if err := fs.Parse(args); err != nil {
-		return nil, false
-	}
-	rest := fs.Args()
-	for len(rest) > 0 {
-		positionals = append(positionals, rest[0])
-		if err := fs.Parse(rest[1:]); err != nil {
-			return nil, false
+		if errors.Is(err, pflag.ErrHelp) {
+			return options{}, err
 		}
-		rest = fs.Args()
+		// pflag rejects single-dash long flags that stdlib flag accepted.
+		if long := singleDashLong(fs, args); long != "" {
+			return options{}, usagef("%v (write %s with two dashes)", err, long)
+		}
+		return options{}, usagef("%v", err)
 	}
-	return positionals, true
+
+	// Everything after a "--" is a pathspec; everything before it is a
+	// mode argument. A negative ArgsLenAtDash means no "--" appeared.
+	rest := fs.Args()
+	pos := rest
+	if n := fs.ArgsLenAtDash(); n >= 0 {
+		pos, opts.pathspecs = rest[:n], rest[n:]
+	}
+	if err := applyPositionals(&opts, pos); err != nil {
+		return options{}, err
+	}
+	if opts.jobs < 0 {
+		return options{}, usagef("invalid --jobs value %d (want zero or a positive count)", opts.jobs)
+	}
+	if opts.stdin {
+		return options{}, usagef("reading a diff from standard input is not implemented yet")
+	}
+	return opts, nil
 }
 
-// applyPositionals interprets the positional arguments: nothing, one base
-// ref, a two-dot commit range, or the `pr <number>` form. Returns 0 to
-// proceed or the exit code for a usage error.
-func applyPositionals(fs *flag.FlagSet, opts *options, stderr io.Writer, pos []string) int {
-	usageErr := func(format string, args ...any) int {
-		fmt.Fprintf(stderr, "adiff: "+format+"\n", args...)
-		fs.Usage()
-		return 2
+// newFlagSet registers adiff's flags against opts. Registration order is the
+// help order, which reads better here than pflag's alphabetical default.
+func newFlagSet(opts *options) *pflag.FlagSet {
+	fs := pflag.NewFlagSet("adiff", pflag.ContinueOnError)
+	fs.SortFlags = false
+	fs.StringVar(&opts.annotate, "annotate", "auto", "annotate via Claude: auto, always, or never")
+	fs.StringVar(&opts.model, "model", "", "model to pass through to claude --model (default $ADIFF_MODEL)")
+	fs.StringVar(&opts.color, "color", "auto", "colorize output: auto, always, or never")
+	fs.BoolVar(&opts.noPager, "no-pager", false, "do not pipe output through a pager")
+	fs.BoolVar(&opts.refresh, "refresh", false, "re-annotate even when a cached walkthrough exists")
+	fs.IntVar(&opts.jobs, "jobs", 0, "concurrent annotation requests in per-commit mode (default 4)")
+	fs.BoolVar(&opts.version, "version", false, "print version information and exit")
+	return fs
+}
+
+// writeUsage prints the usage block and the flag list to w.
+func writeUsage(w io.Writer, fs *pflag.FlagSet) {
+	fmt.Fprintf(w, "usage: adiff [flags] [<base-ref>]\n")
+	fmt.Fprintf(w, "       adiff [flags] <a>..<b>\n")
+	fmt.Fprintf(w, "       adiff [flags] pr <number>\n\n")
+	fmt.Fprintf(w, "Render the current branch against its merge base as an annotated walkthrough,\n")
+	fmt.Fprintf(w, "an explicit commit range (head b against merge-base(a, b)), or a GitHub pull\n")
+	fmt.Fprintf(w, "request resolved via gh.\n\n")
+	fs.SetOutput(w)
+	fs.PrintDefaults()
+}
+
+// printUsage writes the usage block for a caller that has no flag set of its
+// own, building a throwaway one so the flag list lives in one place.
+func printUsage(w io.Writer) {
+	var opts options
+	writeUsage(w, newFlagSet(&opts))
+}
+
+// singleDashLong reports the two-dash spelling of a single-dash long flag in
+// args, e.g. "--annotate" for "-annotate=never". stdlib flag accepted that
+// form and pflag reads it as a cluster of shorthands, so the parse error it
+// produces names a letter rather than the flag the user meant. Arguments
+// after "--" are pathspecs and are left alone.
+func singleDashLong(fs *pflag.FlagSet, args []string) string {
+	for _, a := range args {
+		if a == "--" {
+			return ""
+		}
+		if len(a) < 3 || !strings.HasPrefix(a, "-") || strings.HasPrefix(a, "--") {
+			continue
+		}
+		name, _, _ := strings.Cut(a[1:], "=")
+		if fs.Lookup(name) != nil {
+			return "--" + name
+		}
+	}
+	return ""
+}
+
+// applyPositionals interprets the mode arguments: nothing, a bare "-" for
+// standard input, one base ref, a two-dot commit range, or the `pr <number>`
+// form.
+func applyPositionals(opts *options, pos []string) error {
+	for _, p := range pos {
+		if p != "-" {
+			continue
+		}
+		if len(pos) > 1 || len(opts.pathspecs) > 0 {
+			return usagef("- reads a diff from standard input and takes no other arguments")
+		}
+		opts.stdin = true
+		return nil
 	}
 	if len(pos) > 0 && pos[0] == "pr" {
 		if len(pos) != 2 {
-			return usageErr("pr mode takes exactly one pull request number")
+			return usagef("pr mode takes exactly one pull request number")
 		}
 		n, err := strconv.Atoi(pos[1])
 		if err != nil || n <= 0 {
-			return usageErr("invalid pull request number %q (want a positive integer)", pos[1])
+			return usagef("invalid pull request number %q (want a positive integer)", pos[1])
 		}
 		opts.prNumber = n
-		return 0
+		return nil
 	}
 	switch len(pos) {
 	case 0:
@@ -208,17 +275,17 @@ func applyPositionals(fs *flag.FlagSet, opts *options, stderr io.Writer, pos []s
 			break
 		}
 		if strings.Contains(pos[0], "...") {
-			return usageErr("three-dot ranges are not supported; use a..b (two dots)")
+			return usagef("three-dot ranges are not supported; use a..b (two dots)")
 		}
 		a, b, _ := strings.Cut(pos[0], "..")
 		if a == "" || b == "" {
-			return usageErr("range %q must name both sides as <a>..<b>", pos[0])
+			return usagef("range %q must name both sides as <a>..<b>", pos[0])
 		}
 		opts.baseRef, opts.headRef = a, b
 	default:
-		return usageErr("at most one base ref argument is allowed")
+		return usagef("at most one base ref argument is allowed")
 	}
-	return 0
+	return nil
 }
 
 // runAnnotation decides whether to call Claude and does so. attempted reports
