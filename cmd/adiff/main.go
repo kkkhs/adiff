@@ -29,12 +29,16 @@ type options struct {
 	stdin    bool   // the `-` argument: read a diff from standard input
 	diff     gitdiff.DiffOptions
 	annotate string
-	model    string
-	color    string
-	noPager  bool
-	refresh  bool
-	jobs     int
-	version  bool
+	// annotateLast names whichever of --annotate and --ai appeared last on
+	// the command line, or "" when neither did.
+	annotateLast string
+	ai           bool
+	model        string
+	color        string
+	noPager      bool
+	refresh      bool
+	jobs         int
+	version      bool
 }
 
 // usageError is a bad command line: run reports it as "adiff: <msg>" above
@@ -74,11 +78,13 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "adiff: %v\n", err)
 		return 2
 	}
-	switch opts.annotate {
-	case "auto", "always", "never":
-	default:
-		fmt.Fprintf(stderr, "adiff: invalid annotate mode %q (want auto, always, or never)\n", opts.annotate)
+	opts.annotate, err = resolveAnnotate(opts.annotate, opts.annotateLast, os.Getenv("ADIFF_ANNOTATE"))
+	if err != nil {
+		fmt.Fprintf(stderr, "adiff: %v\n", err)
 		return 2
+	}
+	if opts.annotate == "" {
+		opts.annotate = "auto"
 	}
 	var branch *gitdiff.Branch
 	if opts.prNumber > 0 {
@@ -154,7 +160,20 @@ func parseOptions(args []string, stderr io.Writer) (options, error) {
 	fs.SetOutput(stderr)
 	fs.Usage = func() { writeUsage(stderr, fs) }
 
-	if err := fs.Parse(args); err != nil {
+	// ParseAll reports flags in encounter order, which is how --ai and
+	// --annotate resolve last-wins against each other.
+	err := fs.ParseAll(args, func(f *pflag.Flag, value string) error {
+		switch f.Name {
+		case "annotate":
+			opts.annotateLast = "annotate"
+		case "ai":
+			if on, perr := strconv.ParseBool(value); perr == nil && on {
+				opts.annotateLast = "ai"
+			}
+		}
+		return fs.Set(f.Name, value)
+	})
+	if err != nil {
 		if errors.Is(err, pflag.ErrHelp) {
 			return options{}, err
 		}
@@ -202,7 +221,8 @@ func parseOptions(args []string, stderr io.Writer) (options, error) {
 func newFlagSet(opts *options) *pflag.FlagSet {
 	fs := pflag.NewFlagSet("adiff", pflag.ContinueOnError)
 	fs.SortFlags = false
-	fs.StringVar(&opts.annotate, "annotate", "auto", "annotate via Claude: auto, always, or never")
+	fs.StringVar(&opts.annotate, "annotate", "auto", "annotate via Claude: auto, always, or never (default $ADIFF_ANNOTATE)")
+	fs.BoolVar(&opts.ai, "ai", false, "shorthand for --annotate=always")
 	fs.StringVar(&opts.model, "model", "", "model to pass through to claude --model (default $ADIFF_MODEL)")
 	fs.StringVar(&opts.color, "color", "auto", "colorize output: auto, always, or never")
 	fs.BoolVar(&opts.noPager, "no-pager", false, "do not pipe output through a pager")
@@ -302,6 +322,33 @@ func applyPositionals(opts *options, pos []string) error {
 	return nil
 }
 
+// resolveAnnotate picks the annotation mode from the flags and the
+// environment: whichever of --annotate and --ai came last wins, an explicit
+// flag beats $ADIFF_ANNOTATE, and the result is "" when neither named a mode,
+// leaving the choice to the invocation mode. last is what distinguishes an
+// explicit --annotate=auto from an unset flag.
+func resolveAnnotate(annotateFlag, last, env string) (string, error) {
+	switch last {
+	case "ai":
+		return "always", nil
+	case "annotate":
+		return validAnnotate(annotateFlag, "--annotate value")
+	}
+	if env != "" {
+		return validAnnotate(env, "$ADIFF_ANNOTATE value")
+	}
+	return "", nil
+}
+
+// validAnnotate accepts the three modes and names who supplied a bad one.
+func validAnnotate(mode, who string) (string, error) {
+	switch mode {
+	case "auto", "always", "never":
+		return mode, nil
+	}
+	return "", fmt.Errorf("invalid %s %q (want auto, always, or never)", who, mode)
+}
+
 // nothingToShow reports an empty result on stderr and returns adiff's exit
 // code for it. Pathspecs and the whitespace options can empty a result that
 // would otherwise render, so the message names them when one is in play.
@@ -323,7 +370,7 @@ func runAnnotation(branch *gitdiff.Branch, opts options, stderr io.Writer) (wt *
 		return nil, false
 	case "auto":
 		if !stdoutIsTerminal() {
-			fmt.Fprintln(stderr, "adiff: stdout is not a terminal; skipping annotation (pass --annotate=always to force)")
+			fmt.Fprintln(stderr, "adiff: stdout is not a terminal; skipping annotation (pass --ai or --annotate=always to force)")
 			return nil, false
 		}
 	}
