@@ -1,0 +1,21 @@
+commit 49552c02ff2aa5a69e65cd722551c62293aa30f3 (HEAD -> feature)
+Author: Test <test@example.com>
+Date:   Thu Aug 20 12:00:00 2026 -0400
+
+    docs: show an indented example
+    
+    Run it like this:
+    
+        adiff --annotate=never -- internal/
+    
+    That prints the walkthrough with no model call.
+
+diff --git a/f.txt b/f.txt
+index c901fc1..2b251d3 100644
+--- a/f.txt
++++ b/f.txt
+@@ -3,3 +3,4 @@ beta changed
+ gamma
+ delta
+ epsilon
++zeta

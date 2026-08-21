@@ -1,0 +1,55 @@
+* commit 49552c02ff2aa5a69e65cd722551c62293aa30f3
+| Author: Test <test@example.com>
+| Date:   Thu Aug 20 12:00:00 2026 -0400
+| 
+|     docs: show an indented example
+|     
+|     Run it like this:
+|     
+|         adiff --annotate=never -- internal/
+|     
+|     That prints the walkthrough with no model call.
+| 
+| diff --git a/f.txt b/f.txt
+| index c901fc1..2b251d3 100644
+| --- a/f.txt
+| +++ b/f.txt
+| @@ -3,3 +3,4 @@ beta changed
+|  gamma
+|  delta
+|  epsilon
+| +zeta
+| 
+* commit 1903ab75e6003f2103df2a26162be5df8aaba0b6
+| Author: Test <test@example.com>
+| Date:   Thu Aug 20 12:00:00 2026 -0400
+| 
+|     chore: add go.sum
+| 
+| diff --git a/go.sum b/go.sum
+| new file mode 100644
+| index 0000000..9c6f821
+| --- /dev/null
+| +++ b/go.sum
+| @@ -0,0 +1 @@
+| +example.com/mod v1.0.0 h1:abc=
+| 
+* commit bc36e0ffe28180924a425059fd5cda2ab55c821c
+  Author: Test <test@example.com>
+  Date:   Thu Aug 20 12:00:00 2026 -0400
+  
+      feat: change beta
+      
+      Body paragraph explaining the change.
+  
+  diff --git a/f.txt b/f.txt
+  index 600d48a..c901fc1 100644
+  --- a/f.txt
+  +++ b/f.txt
+  @@ -1,5 +1,5 @@
+   alpha
+  -beta
+  +beta changed
+   gamma
+   delta
+   epsilon

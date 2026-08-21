@@ -1,0 +1,48 @@
+commit baa1827f3ab1766a9be81a6772a50cba4a3f0c91
+Author: Test <test@example.com>
+Date:   Thu Aug 20 12:00:00 2026 -0400
+
+    conflict: rewrite beta
+
+diff --git a/f.txt b/f.txt
+index 600d48a..aeb598d 100644
+--- a/f.txt
++++ b/f.txt
+@@ -1,5 +1,5 @@
+ alpha
+-beta
++beta from conflict
+ gamma
+ delta
+ epsilon
+
+commit 517b9442b9235c4929757df861ac30331ef5b248
+Merge: 49552c0 257dc72
+Author: Test <test@example.com>
+Date:   Thu Aug 20 12:00:00 2026 -0400
+
+    Merge branch 'side' into feature
+
+
+commit b901165426d20f60ca2c997db8adeedd3c305d66
+Merge: 517b944 baa1827
+Author: Test <test@example.com>
+Date:   Thu Aug 20 12:00:00 2026 -0400
+
+    Merge branch 'conflict' into feature
+    
+    # Conflicts:
+    #       f.txt
+
+diff --cc f.txt
+index 2b251d3,aeb598d..8616c9c
+--- a/f.txt
++++ b/f.txt
+@@@ -1,5 -1,5 +1,5 @@@
+  alpha
+- beta changed
+ -beta from conflict
+++beta resolved
+  gamma
+  delta
+  epsilon
