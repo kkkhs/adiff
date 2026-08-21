@@ -110,7 +110,11 @@ func (r *renderer) branch(b *gitdiff.Branch) {
 	if n == 1 {
 		noun = "commit"
 	}
-	r.line(r.styled(sgrBold, fmt.Sprintf("Annotated diff: %s (%d %s vs %s)", b.Name, n, noun, b.BaseRef)))
+	title := b.Title
+	if title == "" {
+		title = fmt.Sprintf("Annotated diff: %s (%d %s vs %s)", b.Name, n, noun, b.BaseRef)
+	}
+	r.line(r.styled(sgrBold, title))
 	if ov := r.wt.GetOverview(); ov != "" {
 		r.blank()
 		r.paragraph(ov, "")
@@ -122,8 +126,12 @@ func (r *renderer) branch(b *gitdiff.Branch) {
 		r.commitBody(c.Files, findCommitAnn(r.wt, c.ShortSHA))
 	}
 	if len(b.Unstaged) > 0 {
+		label := b.UnstagedLabel
+		if label == "" {
+			label = "Unstaged"
+		}
 		r.blank()
-		r.line(r.styled(sgrBold, "Unstaged"))
+		r.line(r.styled(sgrBold, label))
 		r.commitBody(b.Unstaged, r.wt.GetUnstaged())
 	}
 }
