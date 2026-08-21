@@ -7,6 +7,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/willfindlay/adiff/internal/gitdiff"
 )
 
 // TestParseOptionsModes covers the mode arguments: the default branch form,
@@ -203,5 +205,95 @@ func TestRunExitCodes(t *testing.T) {
 	}
 	if !strings.HasPrefix(stdout.String(), "adiff ") {
 		t.Errorf("--version stdout = %q, want a version line", stdout.String())
+	}
+}
+
+// TestParseOptionsDiffFlags covers the git-native pass-through flags: the
+// three spellings of a context count agree, an absent -U leaves the count
+// unset so git's own default (and the user's diff.context) survives,
+// shorthands cluster, and everything after -- is a pathspec even when it
+// looks like a flag.
+func TestParseOptionsDiffFlags(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+		want gitdiff.DiffOptions
+	}{
+		{
+			name: "attached shorthand",
+			args: []string{"-U10"},
+			want: gitdiff.DiffOptions{Unified: 10, UnifiedSet: true},
+		},
+		{
+			name: "separated shorthand",
+			args: []string{"-U", "10"},
+			want: gitdiff.DiffOptions{Unified: 10, UnifiedSet: true},
+		},
+		{
+			name: "long form",
+			args: []string{"--unified=10"},
+			want: gitdiff.DiffOptions{Unified: 10, UnifiedSet: true},
+		},
+		{
+			name: "zero context",
+			args: []string{"-U0"},
+			want: gitdiff.DiffOptions{Unified: 0, UnifiedSet: true},
+		},
+		{
+			name: "no context flag",
+			args: nil,
+			want: gitdiff.DiffOptions{},
+		},
+		{
+			name: "clustered shorthands",
+			args: []string{"-wb"},
+			want: gitdiff.DiffOptions{IgnoreAllSpace: true, IgnoreSpaceChange: true},
+		},
+		{
+			name: "blank lines and a pathspec",
+			args: []string{"--ignore-blank-lines", "--", "internal/render/"},
+			want: gitdiff.DiffOptions{IgnoreBlankLines: true, Pathspecs: []string{"internal/render/"}},
+		},
+		{
+			name: "a pathspec that looks like a flag",
+			args: []string{"--", "-w"},
+			want: gitdiff.DiffOptions{Pathspecs: []string{"-w"}},
+		},
+		{
+			name: "base ref with pathspecs",
+			args: []string{"origin/main", "--", "cmd/", "internal/"},
+			want: gitdiff.DiffOptions{Pathspecs: []string{"cmd/", "internal/"}},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := parseOptions(tt.args, io.Discard)
+			if err != nil {
+				t.Fatalf("parseOptions(%v): %v", tt.args, err)
+			}
+			if !reflect.DeepEqual(got.diff, tt.want) {
+				t.Errorf("diff options = %+v, want %+v", got.diff, tt.want)
+			}
+		})
+	}
+}
+
+// TestParseOptionsDiffFlagErrors covers the two rejections: a negative
+// context count, and diff options paired with standard input, where no git
+// command runs to receive them.
+func TestParseOptionsDiffFlagErrors(t *testing.T) {
+	tests := []struct {
+		args    []string
+		wantErr string
+	}{
+		{[]string{"-U", "-2"}, "invalid -U value -2"},
+		{[]string{"-", "-w"}, "git diff options do not apply"},
+		{[]string{"-", "-U5"}, "git diff options do not apply"},
+	}
+	for _, tt := range tests {
+		if _, err := parseOptions(tt.args, io.Discard); err == nil ||
+			!strings.Contains(err.Error(), tt.wantErr) {
+			t.Errorf("parseOptions(%v) err = %v, want %q", tt.args, err, tt.wantErr)
+		}
 	}
 }
