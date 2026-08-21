@@ -105,7 +105,7 @@ func TestCollect(t *testing.T) {
 	writeFile(t, filepath.Join(work, "nonl.txt"), "no newline")
 	writeFile(t, filepath.Join(work, "notes.txt"), "untracked content\nsecond line\n")
 
-	b, err := Collect(work, "")
+	b, err := Collect(work, "", DiffOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -263,7 +263,7 @@ func TestCollectFallbackOriginMain(t *testing.T) {
 	gitT(t, work, "add", "-A")
 	gitT(t, work, "commit", "-q", "-m", "extend")
 
-	b, err := Collect(work, "")
+	b, err := Collect(work, "", DiffOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -291,7 +291,7 @@ func TestCollectExplicitBase(t *testing.T) {
 	gitT(t, work, "add", "-A")
 	gitT(t, work, "commit", "-q", "-m", "extend")
 
-	b, err := Collect(work, "main")
+	b, err := Collect(work, "main", DiffOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -315,7 +315,7 @@ func TestCollectFromSubdir(t *testing.T) {
 	gitT(t, work, "commit", "-q", "-m", "base")
 	writeFile(t, filepath.Join(work, "notes.txt"), "root untracked\n")
 
-	b, err := Collect(filepath.Join(work, "sub"), "main")
+	b, err := Collect(filepath.Join(work, "sub"), "main", DiffOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -331,7 +331,7 @@ func TestCollectFromSubdir(t *testing.T) {
 // real problem instead of the base-resolution fallback chain.
 func TestCollectOutsideRepo(t *testing.T) {
 	isolateGitEnv(t)
-	_, err := Collect(t.TempDir(), "")
+	_, err := Collect(t.TempDir(), "", DiffOptions{})
 	if err == nil {
 		t.Fatal("want error outside a git repository")
 	}

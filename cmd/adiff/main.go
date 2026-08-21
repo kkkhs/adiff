@@ -83,7 +83,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	var branch *gitdiff.Branch
 	if opts.prNumber > 0 {
 		var cleanup func()
-		branch, cleanup, err = pr.Collect("", opts.prNumber, stderr)
+		branch, cleanup, err = pr.Collect("", opts.prNumber, stderr, gitdiff.DiffOptions{})
 		if err != nil {
 			fmt.Fprintf(stderr, "adiff: %v\n", err)
 			return 1
@@ -94,7 +94,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return 1
 		}
 	} else if opts.headRef != "" {
-		branch, err = gitdiff.CollectRange("", opts.baseRef, opts.headRef)
+		branch, err = gitdiff.CollectRange("", opts.baseRef, opts.headRef, gitdiff.DiffOptions{})
 		if err != nil {
 			fmt.Fprintf(stderr, "adiff: %v\n", err)
 			return 1
@@ -104,7 +104,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return 1
 		}
 	} else {
-		branch, err = gitdiff.Collect("", opts.baseRef)
+		branch, err = gitdiff.Collect("", opts.baseRef, gitdiff.DiffOptions{})
 		if err != nil {
 			fmt.Fprintf(stderr, "adiff: %v\n", err)
 			return 1

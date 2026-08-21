@@ -3,6 +3,62 @@
 // network or imports outside the stdlib.
 package gitdiff
 
+import "strconv"
+
+// DiffOptions carries the git diff options adiff passes through to the git
+// commands it runs. The zero value adds no arguments, so git applies its own
+// defaults, including the user's configured diff.context.
+type DiffOptions struct {
+	// Unified is the number of context lines (-U<n>). It is passed only
+	// when UnifiedSet is true, so a zero value stays distinguishable from
+	// an explicit -U0.
+	Unified int
+	// UnifiedSet reports whether Unified was chosen explicitly.
+	UnifiedSet bool
+	// IgnoreAllSpace is -w.
+	IgnoreAllSpace bool
+	// IgnoreSpaceChange is -b.
+	IgnoreSpaceChange bool
+	// IgnoreBlankLines is --ignore-blank-lines.
+	IgnoreBlankLines bool
+	// Pathspecs limit the diff to matching paths, in git pathspec syntax.
+	Pathspecs []string
+}
+
+// diffArgs renders the options git's diff-producing commands accept.
+func (o DiffOptions) diffArgs() []string {
+	var args []string
+	if o.UnifiedSet {
+		args = append(args, "-U"+strconv.Itoa(o.Unified))
+	}
+	if o.IgnoreAllSpace {
+		args = append(args, "-w")
+	}
+	if o.IgnoreSpaceChange {
+		args = append(args, "-b")
+	}
+	if o.IgnoreBlankLines {
+		args = append(args, "--ignore-blank-lines")
+	}
+	return args
+}
+
+// pathspecArgs renders the pathspecs as a trailing "-- <spec>..." group, or
+// nil when there are none. It always goes last, after any rev.
+func (o DiffOptions) pathspecArgs() []string {
+	if len(o.Pathspecs) == 0 {
+		return nil
+	}
+	return append([]string{"--"}, o.Pathspecs...)
+}
+
+// filtersContent reports whether the options can leave a commit git listed
+// with an empty patch: pathspecs select paths, and the whitespace options can
+// reduce a whole commit to nothing.
+func (o DiffOptions) filtersContent() bool {
+	return len(o.Pathspecs) > 0 || o.IgnoreAllSpace || o.IgnoreSpaceChange || o.IgnoreBlankLines
+}
+
 // Branch is the full collected model for one adiff run: every commit between
 // the merge base and the head (oldest first), plus uncommitted work when the
 // head is HEAD.

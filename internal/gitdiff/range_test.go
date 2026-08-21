@@ -38,7 +38,7 @@ func TestCollectRange(t *testing.T) {
 	isolateGitEnv(t)
 	work := rangeFixture(t)
 
-	b, err := CollectRange(work, "main", "A")
+	b, err := CollectRange(work, "main", "A", DiffOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +79,7 @@ func TestCollectRangeDetachedRefs(t *testing.T) {
 	gitT(t, work, "update-ref", "refs/adiff/test/base", baseSHA)
 	gitT(t, work, "update-ref", "refs/adiff/test/head", headSHA)
 
-	b, err := CollectRange(work, "refs/adiff/test/base", "refs/adiff/test/head")
+	b, err := CollectRange(work, "refs/adiff/test/base", "refs/adiff/test/head", DiffOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,23 +103,23 @@ func TestCollectRangeErrors(t *testing.T) {
 	isolateGitEnv(t)
 	work := rangeFixture(t)
 
-	if _, err := CollectRange(work, "", "A"); err == nil ||
+	if _, err := CollectRange(work, "", "A", DiffOptions{}); err == nil ||
 		!strings.Contains(err.Error(), "base ref is required") {
 		t.Errorf("empty base: err = %v", err)
 	}
-	if _, err := CollectRange(work, "main", ""); err == nil ||
+	if _, err := CollectRange(work, "main", "", DiffOptions{}); err == nil ||
 		!strings.Contains(err.Error(), "head ref is required") {
 		t.Errorf("empty head: err = %v", err)
 	}
-	if _, err := CollectRange(work, "main", "no-such-ref"); err == nil ||
+	if _, err := CollectRange(work, "main", "no-such-ref", DiffOptions{}); err == nil ||
 		!strings.Contains(err.Error(), "cannot resolve ref no-such-ref") {
 		t.Errorf("bad head: err = %v", err)
 	}
-	if _, err := CollectRange(work, "no-such-base", "A"); err == nil ||
+	if _, err := CollectRange(work, "no-such-base", "A", DiffOptions{}); err == nil ||
 		!strings.Contains(err.Error(), "cannot resolve ref no-such-base") {
 		t.Errorf("bad base: err = %v", err)
 	}
-	if _, err := CollectRange(t.TempDir(), "main", "A"); err == nil ||
+	if _, err := CollectRange(t.TempDir(), "main", "A", DiffOptions{}); err == nil ||
 		!strings.Contains(err.Error(), "not a git repository") {
 		t.Errorf("non-repo: err = %v", err)
 	}

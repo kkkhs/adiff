@@ -36,16 +36,18 @@ func (g gitRunner) run(args ...string) (string, error) {
 
 // Collect gathers the current branch's changes in the repository at dir
 // (empty means the current directory). base is the ref to diff against; empty
-// means detect the default branch from origin. The result covers every commit
-// in merge_base..HEAD, oldest first, plus uncommitted and untracked work.
-func Collect(dir, base string) (*Branch, error) {
+// means detect the default branch from origin. opts passes git diff options
+// and pathspecs through to every command that produces a diff. The result
+// covers every commit in merge_base..HEAD, oldest first, plus uncommitted and
+// untracked work.
+func Collect(dir, base string, opts DiffOptions) (*Branch, error) {
 	if dir == "" {
 		dir = "."
 	}
-	return collect(gitRunner{dir: dir}, base)
+	return collect(gitRunner{dir: dir}, base, opts)
 }
 
-func collect(r runner, base string) (*Branch, error) {
+func collect(r runner, base string, opts DiffOptions) (*Branch, error) {
 	// Surface "not a git repository" directly; resolveBase swallows the
 	// errors of its fallback chain and would mask it.
 	if _, err := r.run("rev-parse", "--git-dir"); err != nil {
@@ -71,10 +73,10 @@ func collect(r runner, base string) (*Branch, error) {
 	}
 
 	b := &Branch{Name: strings.TrimSpace(name), BaseRef: baseRef}
-	if b.Commits, err = collectCommits(r, mergeBase, "HEAD"); err != nil {
+	if b.Commits, err = collectCommits(r, mergeBase, "HEAD", opts); err != nil {
 		return nil, err
 	}
-	if b.Unstaged, err = collectUnstaged(r); err != nil {
+	if b.Unstaged, err = collectUnstaged(r, opts); err != nil {
 		return nil, err
 	}
 	return b, nil
@@ -98,9 +100,14 @@ func resolveBase(r runner) (string, error) {
 }
 
 // collectCommits enumerates mergeBase..head oldest first and parses each
-// commit's diff.
-func collectCommits(r runner, mergeBase, head string) ([]Commit, error) {
-	out, err := r.run("log", "--reverse", "--format=%h%x1f%s%x1f%b%x1e", mergeBase+".."+head)
+// commit's diff. Pathspecs narrow which commits git lists, but git log
+// selects by TREESAME rather than by diff content, so a filtered run can list
+// a commit whose patch is empty; those are dropped to keep the k/N numbering
+// contiguous and to stop adiff annotating nothing.
+func collectCommits(r runner, mergeBase, head string, opts DiffOptions) ([]Commit, error) {
+	logArgs := append([]string{"log", "--reverse", "--format=%h%x1f%s%x1f%b%x1e", mergeBase + ".." + head},
+		opts.pathspecArgs()...)
+	out, err := r.run(logArgs...)
 	if err != nil {
 		return nil, err
 	}
@@ -119,13 +126,19 @@ func collectCommits(r runner, mergeBase, head string) ([]Commit, error) {
 			Subject:  parts[1],
 			Body:     strings.TrimRight(parts[2], "\n"),
 		}
-		diff, err := r.run("show", "--format=", "--no-color", "-M", c.ShortSHA)
+		showArgs := append([]string{"show", "--format=", "--no-color", "-M"}, opts.diffArgs()...)
+		showArgs = append(showArgs, c.ShortSHA)
+		showArgs = append(showArgs, opts.pathspecArgs()...)
+		diff, err := r.run(showArgs...)
 		if err != nil {
 			return nil, err
 		}
 		c.Files = parseDiff(diff)
 		for i := range c.Files {
 			detectGenerated(&c.Files[i])
+		}
+		if len(c.Files) == 0 && opts.filtersContent() {
+			continue
 		}
 		commits = append(commits, c)
 	}
@@ -135,14 +148,20 @@ func collectCommits(r runner, mergeBase, head string) ([]Commit, error) {
 // collectUnstaged gathers uncommitted work: staged and unstaged edits to
 // tracked files (git diff HEAD), then untracked files as added files whose
 // content comes from the worktree.
-func collectUnstaged(r runner) ([]File, error) {
-	out, err := r.run("diff", "--no-color", "-M", "HEAD")
+func collectUnstaged(r runner, opts DiffOptions) ([]File, error) {
+	diffArgs := append([]string{"diff", "--no-color", "-M"}, opts.diffArgs()...)
+	diffArgs = append(diffArgs, "HEAD")
+	diffArgs = append(diffArgs, opts.pathspecArgs()...)
+	out, err := r.run(diffArgs...)
 	if err != nil {
 		return nil, err
 	}
 	files := parseDiff(out)
 
-	status, err := r.run("status", "--porcelain", "-z", "--untracked-files=all")
+	// git status rejects the diff options, so it takes pathspecs only.
+	statusArgs := append([]string{"status", "--porcelain", "-z", "--untracked-files=all"},
+		opts.pathspecArgs()...)
+	status, err := r.run(statusArgs...)
 	if err != nil {
 		return nil, err
 	}

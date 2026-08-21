@@ -23,21 +23,21 @@ import (
 // (GitHub serves PR heads at refs/pull/<n>/head, which also covers cross-fork
 // PRs), and the walkthrough range is merge-base(base, head)..head. The
 // returned Branch is relabeled for display: Name is "<head> (PR #<n>)" and
-// BaseRef is the base branch name. stderr receives a progress note (nil means
-// discard).
+// BaseRef is the base branch name. opts is forwarded to gitdiff.CollectRange
+// unchanged. stderr receives a progress note (nil means discard).
 //
 // On success the returned cleanup deletes the temporary refs; call it once
 // the Branch is no longer needed. On error the refs are already cleaned up
 // and cleanup is nil. Requires gh on PATH and a GitHub origin; a missing gh,
 // a failed resolution, or a failed fetch is an error with the underlying
 // message attached.
-func Collect(dir string, number int, stderr io.Writer) (*gitdiff.Branch, func(), error) {
-	return collect(dir, number, stderr, "gh", "git")
+func Collect(dir string, number int, stderr io.Writer, opts gitdiff.DiffOptions) (*gitdiff.Branch, func(), error) {
+	return collect(dir, number, stderr, opts, "gh", "git")
 }
 
 // collect is Collect with injectable gh and git binary names so tests can
 // stub gh (git is always real in tests) or simulate a missing gh.
-func collect(dir string, number int, stderr io.Writer, ghBin, gitBin string) (*gitdiff.Branch, func(), error) {
+func collect(dir string, number int, stderr io.Writer, opts gitdiff.DiffOptions, ghBin, gitBin string) (*gitdiff.Branch, func(), error) {
 	if dir == "" {
 		dir = "."
 	}
@@ -82,7 +82,7 @@ func collect(dir string, number int, stderr io.Writer, ghBin, gitBin string) (*g
 			number, err, strings.TrimSpace(fetchErr.String()))
 	}
 
-	branch, err := gitdiff.CollectRange(dir, baseRef, headRef)
+	branch, err := gitdiff.CollectRange(dir, baseRef, headRef, opts)
 	if err != nil {
 		cleanup()
 		return nil, nil, err

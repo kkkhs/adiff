@@ -11,17 +11,18 @@ import (
 // an explicit head instead of HEAD and no unstaged collection: the result
 // covers every commit in merge_base(base, head)..head, oldest first, and
 // Unstaged is always empty. Neither ref needs to be checked out; PR mode
-// passes temporary refs that never touch the worktree. Both refs are
+// passes temporary refs that never touch the worktree. opts passes git diff
+// options and pathspecs through, as in Collect. Both refs are
 // required, and the returned Branch carries them verbatim (Name = head,
 // BaseRef = base); callers relabel for display.
-func CollectRange(dir, base, head string) (*Branch, error) {
+func CollectRange(dir, base, head string, opts DiffOptions) (*Branch, error) {
 	if dir == "" {
 		dir = "."
 	}
-	return collectRange(gitRunner{dir: dir}, base, head)
+	return collectRange(gitRunner{dir: dir}, base, head, opts)
 }
 
-func collectRange(r runner, base, head string) (*Branch, error) {
+func collectRange(r runner, base, head string, opts DiffOptions) (*Branch, error) {
 	if base == "" {
 		return nil, errors.New("base ref is required")
 	}
@@ -44,7 +45,7 @@ func collectRange(r runner, base, head string) (*Branch, error) {
 	mergeBase = strings.TrimSpace(mergeBase)
 
 	b := &Branch{Name: head, BaseRef: base}
-	if b.Commits, err = collectCommits(r, mergeBase, head); err != nil {
+	if b.Commits, err = collectCommits(r, mergeBase, head, opts); err != nil {
 		return nil, err
 	}
 	return b, nil

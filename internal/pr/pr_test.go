@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/willfindlay/adiff/internal/gitdiff"
 )
 
 // gitT runs one git command pinned to dir with fully isolated config, the
@@ -126,7 +128,7 @@ printf '%s' '`+ghJSON+`'
 `)
 
 	var stderr strings.Builder
-	b, cleanup, err := Collect(work, 7, &stderr)
+	b, cleanup, err := Collect(work, 7, &stderr, gitdiff.DiffOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,7 +188,7 @@ func TestCollectGHFailure(t *testing.T) {
 exit 1
 `)
 
-	_, cleanup, err := Collect(work, 7, nil)
+	_, cleanup, err := Collect(work, 7, nil, gitdiff.DiffOptions{})
 	if err == nil {
 		t.Fatal("want error when gh fails")
 	}
@@ -206,7 +208,7 @@ func TestCollectGHMissing(t *testing.T) {
 	isolateGitEnv(t)
 	work := prFixture(t, true)
 
-	_, _, err := collect(work, 7, nil, "gh-definitely-not-installed", "git")
+	_, _, err := collect(work, 7, nil, gitdiff.DiffOptions{}, "gh-definitely-not-installed", "git")
 	if err == nil {
 		t.Fatal("want error when gh is missing")
 	}
@@ -226,7 +228,7 @@ func TestCollectFetchFailure(t *testing.T) {
 	installGH(t, `printf '%s' '`+ghJSON+`'
 `)
 
-	_, cleanup, err := Collect(work, 7, nil)
+	_, cleanup, err := Collect(work, 7, nil, gitdiff.DiffOptions{})
 	if err == nil {
 		t.Fatal("want error when origin lacks the pull ref")
 	}
@@ -249,7 +251,7 @@ func TestCollectBadJSON(t *testing.T) {
 	installGH(t, `printf 'not json at all'
 `)
 
-	_, _, err := Collect(work, 7, nil)
+	_, _, err := Collect(work, 7, nil, gitdiff.DiffOptions{})
 	if err == nil {
 		t.Fatal("want error on unparseable gh output")
 	}
@@ -261,11 +263,11 @@ func TestCollectBadJSON(t *testing.T) {
 // TestCollectInvalidNumber rejects non-positive PR numbers before any
 // subprocess runs.
 func TestCollectInvalidNumber(t *testing.T) {
-	if _, _, err := Collect(t.TempDir(), 0, nil); err == nil ||
+	if _, _, err := Collect(t.TempDir(), 0, nil, gitdiff.DiffOptions{}); err == nil ||
 		!strings.Contains(err.Error(), "must be positive") {
 		t.Errorf("number 0: err = %v", err)
 	}
-	if _, _, err := Collect(t.TempDir(), -3, nil); err == nil ||
+	if _, _, err := Collect(t.TempDir(), -3, nil, gitdiff.DiffOptions{}); err == nil ||
 		!strings.Contains(err.Error(), "must be positive") {
 		t.Errorf("number -3: err = %v", err)
 	}
