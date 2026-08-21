@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"runtime/debug"
 	"strconv"
@@ -35,10 +36,10 @@ type options struct {
 }
 
 func main() {
-	os.Exit(run(os.Args[1:]))
+	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 
-func run(args []string) int {
+func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("adiff", flag.ExitOnError)
 	fs.Usage = func() {
 		fmt.Fprintf(fs.Output(), "usage: adiff [flags] [<base-ref>]\n")
@@ -59,15 +60,17 @@ func run(args []string) int {
 	fs.IntVar(&opts.jobs, "jobs", 0, "concurrent annotation requests in per-commit mode (default 4)")
 	fs.BoolVar(&opts.version, "version", false, "print version information and exit")
 
+	fs.SetOutput(stderr)
+
 	pos, ok := parseInterleaved(fs, args)
 	if !ok {
 		return 2
 	}
 	if opts.version {
-		fmt.Println(versionLine())
+		fmt.Fprintln(stdout, versionLine())
 		return 0
 	}
-	if code := applyPositionals(fs, &opts, pos); code != 0 {
+	if code := applyPositionals(fs, &opts, stderr, pos); code != 0 {
 		return code
 	}
 	if opts.model == "" {
@@ -76,62 +79,62 @@ func run(args []string) int {
 
 	colorMode, err := render.ParseColorMode(opts.color)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "adiff: %v\n", err)
+		fmt.Fprintf(stderr, "adiff: %v\n", err)
 		return 2
 	}
 	switch opts.annotate {
 	case "auto", "always", "never":
 	default:
-		fmt.Fprintf(os.Stderr, "adiff: invalid annotate mode %q (want auto, always, or never)\n", opts.annotate)
+		fmt.Fprintf(stderr, "adiff: invalid annotate mode %q (want auto, always, or never)\n", opts.annotate)
 		return 2
 	}
 	if opts.jobs < 0 {
-		fmt.Fprintf(os.Stderr, "adiff: invalid --jobs value %d (want zero or a positive count)\n", opts.jobs)
+		fmt.Fprintf(stderr, "adiff: invalid --jobs value %d (want zero or a positive count)\n", opts.jobs)
 		return 2
 	}
 
 	var branch *gitdiff.Branch
 	if opts.prNumber > 0 {
 		var cleanup func()
-		branch, cleanup, err = pr.Collect("", opts.prNumber, os.Stderr)
+		branch, cleanup, err = pr.Collect("", opts.prNumber, stderr)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "adiff: %v\n", err)
+			fmt.Fprintf(stderr, "adiff: %v\n", err)
 			return 1
 		}
 		defer cleanup()
 		if len(branch.Commits) == 0 {
-			fmt.Fprintf(os.Stderr, "adiff: nothing to show: PR #%d has no commits beyond %s\n", opts.prNumber, branch.BaseRef)
+			fmt.Fprintf(stderr, "adiff: nothing to show: PR #%d has no commits beyond %s\n", opts.prNumber, branch.BaseRef)
 			return 1
 		}
 	} else if opts.headRef != "" {
 		branch, err = gitdiff.CollectRange("", opts.baseRef, opts.headRef)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "adiff: %v\n", err)
+			fmt.Fprintf(stderr, "adiff: %v\n", err)
 			return 1
 		}
 		if len(branch.Commits) == 0 {
-			fmt.Fprintf(os.Stderr, "adiff: nothing to show: %s has no commits beyond merge-base with %s\n", opts.headRef, opts.baseRef)
+			fmt.Fprintf(stderr, "adiff: nothing to show: %s has no commits beyond merge-base with %s\n", opts.headRef, opts.baseRef)
 			return 1
 		}
 	} else {
 		branch, err = gitdiff.Collect("", opts.baseRef)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "adiff: %v\n", err)
+			fmt.Fprintf(stderr, "adiff: %v\n", err)
 			return 1
 		}
 		if len(branch.Commits) == 0 && len(branch.Unstaged) == 0 {
-			fmt.Fprintf(os.Stderr, "adiff: nothing to show: no commits ahead of %s and no uncommitted changes\n", branch.BaseRef)
+			fmt.Fprintf(stderr, "adiff: nothing to show: no commits ahead of %s and no uncommitted changes\n", branch.BaseRef)
 			return 1
 		}
 	}
 
-	wt, attempted := runAnnotation(branch, opts)
+	wt, attempted := runAnnotation(branch, opts, stderr)
 
 	ropts := render.Options{Color: colorMode, NoPager: opts.noPager}
-	out, err := render.Output(ropts)
+	out, err := render.Output(stdout, ropts)
 	if err != nil {
 		// Output already fell back to stdout; note the failed pager and keep going.
-		fmt.Fprintf(os.Stderr, "adiff: %v; writing to stdout\n", err)
+		fmt.Fprintf(stderr, "adiff: %v; writing to stdout\n", err)
 	}
 
 	if attempted && wt == nil {
@@ -147,11 +150,11 @@ func run(args []string) int {
 	// The user quitting the pager breaks the pipe mid-write; that is a normal
 	// way for a run to end, not an error.
 	if werr != nil && !errors.Is(werr, syscall.EPIPE) {
-		fmt.Fprintf(os.Stderr, "adiff: writing output: %v\n", werr)
+		fmt.Fprintf(stderr, "adiff: writing output: %v\n", werr)
 		return 1
 	}
 	if cerr != nil && !errors.Is(cerr, syscall.EPIPE) {
-		fmt.Fprintf(os.Stderr, "adiff: %v\n", cerr)
+		fmt.Fprintf(stderr, "adiff: %v\n", cerr)
 		return 1
 	}
 	return 0
@@ -180,9 +183,9 @@ func parseInterleaved(fs *flag.FlagSet, args []string) (positionals []string, ok
 // applyPositionals interprets the positional arguments: nothing, one base
 // ref, a two-dot commit range, or the `pr <number>` form. Returns 0 to
 // proceed or the exit code for a usage error.
-func applyPositionals(fs *flag.FlagSet, opts *options, pos []string) int {
+func applyPositionals(fs *flag.FlagSet, opts *options, stderr io.Writer, pos []string) int {
 	usageErr := func(format string, args ...any) int {
-		fmt.Fprintf(os.Stderr, "adiff: "+format+"\n", args...)
+		fmt.Fprintf(stderr, "adiff: "+format+"\n", args...)
 		fs.Usage()
 		return 2
 	}
@@ -221,13 +224,13 @@ func applyPositionals(fs *flag.FlagSet, opts *options, pos []string) int {
 // runAnnotation decides whether to call Claude and does so. attempted reports
 // whether an annotation run actually happened, so the caller can distinguish
 // "skipped on purpose" (no banner) from "attempted and failed" (banner).
-func runAnnotation(branch *gitdiff.Branch, opts options) (wt *adiffv1.Walkthrough, attempted bool) {
+func runAnnotation(branch *gitdiff.Branch, opts options, stderr io.Writer) (wt *adiffv1.Walkthrough, attempted bool) {
 	switch opts.annotate {
 	case "never":
 		return nil, false
 	case "auto":
 		if !stdoutIsTerminal() {
-			fmt.Fprintln(os.Stderr, "adiff: stdout is not a terminal; skipping annotation (pass --annotate=always to force)")
+			fmt.Fprintln(stderr, "adiff: stdout is not a terminal; skipping annotation (pass --annotate=always to force)")
 			return nil, false
 		}
 	}
@@ -237,7 +240,7 @@ func runAnnotation(branch *gitdiff.Branch, opts options) (wt *adiffv1.Walkthroug
 		Jobs:    opts.jobs,
 	})
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "adiff: annotation failed: %v\n", err)
+		fmt.Fprintf(stderr, "adiff: annotation failed: %v\n", err)
 		return nil, true
 	}
 	return wt, true

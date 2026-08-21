@@ -14,17 +14,18 @@ import (
 // when the output fits one screen, -X skips the alternate screen.
 const defaultPager = "less -RFX"
 
-// Output returns the writer Write should render to. When stdout is a
-// terminal and paging is enabled it spawns the user's pager ($ADIFF_PAGER,
-// then $PAGER, then "less -RFX"; an empty value or "cat" disables paging).
-// The returned WriteCloser must be closed to flush and reap the pager.
+// Output returns the writer Write should render to. When the process's
+// stdout is a terminal and paging is enabled it spawns the user's pager
+// ($ADIFF_PAGER, then $PAGER, then "less -RFX"; an empty value or "cat"
+// disables paging) and feeds it; otherwise it returns stdout itself. The
+// returned WriteCloser must be closed to flush and reap the pager.
 //
 // Output always returns a usable writer. A non-nil error means the pager
 // could not be started and output goes straight to stdout; callers may note
 // the error and keep rendering.
-func Output(opts Options) (io.WriteCloser, error) {
+func Output(stdout io.Writer, opts Options) (io.WriteCloser, error) {
 	if opts.NoPager || !stdoutIsTerminal() {
-		return nopCloser{os.Stdout}, nil
+		return nopCloser{stdout}, nil
 	}
 	pager, ok := os.LookupEnv("ADIFF_PAGER")
 	if !ok {
@@ -34,17 +35,17 @@ func Output(opts Options) (io.WriteCloser, error) {
 		pager = defaultPager
 	}
 	if strings.TrimSpace(pager) == "" || pager == "cat" {
-		return nopCloser{os.Stdout}, nil
+		return nopCloser{stdout}, nil
 	}
 	cmd := exec.Command("sh", "-c", pager)
-	cmd.Stdout = os.Stdout
+	cmd.Stdout = stdout
 	cmd.Stderr = os.Stderr
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
-		return nopCloser{os.Stdout}, fmt.Errorf("pager %q: %w", pager, err)
+		return nopCloser{stdout}, fmt.Errorf("pager %q: %w", pager, err)
 	}
 	if err := cmd.Start(); err != nil {
-		return nopCloser{os.Stdout}, fmt.Errorf("pager %q: %w", pager, err)
+		return nopCloser{stdout}, fmt.Errorf("pager %q: %w", pager, err)
 	}
 	return &pagerCloser{stdin: stdin, cmd: cmd}, nil
 }
