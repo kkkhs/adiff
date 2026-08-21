@@ -375,12 +375,102 @@ func checkGolden(t *testing.T, name string, got []byte) {
 
 func render(t *testing.T, wt *adiffv1.Walkthrough, mode ColorMode) []byte {
 	t.Helper()
+	return renderBranch(t, fixtureBranch(), wt, mode)
+}
+
+func renderBranch(t *testing.T, b *gitdiff.Branch, wt *adiffv1.Walkthrough, mode ColorMode) []byte {
+	t.Helper()
 	var buf bytes.Buffer
-	err := Write(&buf, fixtureBranch(), wt, Options{Color: mode, Width: 100})
+	err := Write(&buf, b, wt, Options{Color: mode, Width: 100})
 	if err != nil {
 		t.Fatalf("Write: %v", err)
 	}
 	return buf.Bytes()
+}
+
+// patchBranch is what gitdiff.ParseStream builds from a headerless stream: a
+// title of its own, no commits, and the files in the patch section under its
+// own label.
+func patchBranch() *gitdiff.Branch {
+	return &gitdiff.Branch{
+		Name:          "standard input",
+		Title:         "Annotated diff: standard input (patch)",
+		UnstagedLabel: "Patch",
+		Unstaged: []gitdiff.File{
+			{
+				Path:    "internal/math/adder.go",
+				OldPath: "internal/math/adder.go",
+				Status:  gitdiff.StatusModified,
+				Hunks: []gitdiff.Hunk{
+					{
+						Header:   "@@ -20,3 +20,3 @@",
+						OldStart: 20, OldLines: 3,
+						NewStart: 20, NewLines: 3,
+						Lines: mkLines(
+							" func Sub(a, b int) int {",
+							"-\treturn a - b - 0",
+							"+\treturn a - b",
+							" }",
+						),
+					},
+				},
+			},
+			{
+				Path:    "README.md",
+				OldPath: "README.md",
+				Status:  gitdiff.StatusModified,
+				Hunks: []gitdiff.Hunk{
+					{
+						Header:   "@@ -1,2 +1,2 @@",
+						OldStart: 1, OldLines: 2,
+						NewStart: 1, NewLines: 2,
+						Lines: mkLines(
+							" # adiff",
+							"-old tagline",
+							"+new tagline",
+						),
+					},
+				},
+			},
+		},
+	}
+}
+
+// patchWalkthrough annotates the patch section the way annotate does for a
+// commit-less request: an overview, an empty short SHA, and one of the two
+// files left unannotated.
+func patchWalkthrough() *adiffv1.Walkthrough {
+	return &adiffv1.Walkthrough{
+		Overview: "A patch on standard input: one arithmetic simplification and a README tagline.",
+		Unstaged: &adiffv1.CommitAnnotation{
+			ShortSha: "",
+			Intent:   "Drops a redundant term from Sub and rewords the tagline.",
+			Files: []*adiffv1.FileAnnotation{
+				{
+					Path:      "internal/math/adder.go",
+					Treatment: adiffv1.FileTreatment_FILE_TREATMENT_RENDER,
+					Hunks: []*adiffv1.HunkAnnotation{
+						{
+							HunkIndex: 0,
+							Segments:  []*adiffv1.Segment{{Annotation: "Subtracting zero was a no-op."}},
+						},
+					},
+				},
+			},
+		},
+	}
+}
+
+// TestWriteGoldenStdinPatch renders the stream-parsed shape: the title and the
+// section label both come from the Branch instead of the commit-count default.
+// Plain mode only; both new paths go through sgrBold, which full_color.golden
+// already covers.
+func TestWriteGoldenStdinPatch(t *testing.T) {
+	got := renderBranch(t, patchBranch(), patchWalkthrough(), ColorNever)
+	if !bytes.Contains(got, []byte("Annotated diff: standard input (patch)")) {
+		t.Fatalf("title missing from output:\n%s", got)
+	}
+	checkGolden(t, "stdin_patch.golden", got)
 }
 
 func TestWriteGoldenColor(t *testing.T) {

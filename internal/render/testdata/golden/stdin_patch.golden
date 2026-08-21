@@ -1,0 +1,24 @@
+Annotated diff: standard input (patch)
+
+A patch on standard input: one arithmetic simplification and a README tagline.
+
+Patch
+
+Drops a redundant term from Sub and rewords the tagline.
+
+internal/math/adder.go
+
+@@ -20,3 +20,3 @@
+ 20  20    func Sub(a, b int) int {
+ 21     -          return a - b - 0
+     21 +          return a - b
+ 22  22    }
+   Subtracting zero was a no-op.
+
+README.md
+
+@@ -1,2 +1,2 @@
+  1   1    # adiff
+  2     -  old tagline
+      2 +  new tagline
+   (no annotation)
