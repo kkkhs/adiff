@@ -379,3 +379,75 @@ func TestRunAnnotateEnvExitCode(t *testing.T) {
 		t.Errorf("stderr = %q, want it to name the environment variable", stderr.String())
 	}
 }
+
+// canned is `git log -p` output for two commits, the shape stdin mode parses.
+const canned = `commit 1111111111111111111111111111111111111111
+Author: Test <test@example.com>
+Date:   Thu Aug 20 12:00:00 2026 -0400
+
+    feat: first commit
+
+diff --git a/f.txt b/f.txt
+index 600d48a..c901fc1 100644
+--- a/f.txt
++++ b/f.txt
+@@ -1,2 +1,2 @@
+ alpha
+-beta
++beta changed
+
+commit 2222222222222222222222222222222222222222
+Author: Test <test@example.com>
+Date:   Thu Aug 20 12:00:00 2026 -0400
+
+    docs: second commit
+
+diff --git a/README.md b/README.md
+new file mode 100644
+index 0000000..9c6f821
+--- /dev/null
++++ b/README.md
+@@ -0,0 +1 @@
++hello
+`
+
+// TestRunStdin renders a diff read from the injected reader. No git command
+// runs, and the absent skip note is what proves stdin resolved the annotation
+// default to never rather than to auto.
+func TestRunStdin(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"-", "--no-pager", "--color=never"}, strings.NewReader(canned), &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("run = %d, want 0 (stderr: %s)", code, stderr.String())
+	}
+	out := stdout.String()
+	for _, want := range []string{
+		"Annotated diff: standard input (2 commits)",
+		"Commit 1/2 -- 1111111 feat: first commit",
+		"Commit 2/2 -- 2222222 docs: second commit",
+		"+  beta changed",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("stdout is missing %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(stderr.String(), "skipping annotation") {
+		t.Errorf("stderr = %q, want no auto-mode skip note: stdin defaults to never", stderr.String())
+	}
+}
+
+// TestRunStdinEmpty exits 1 on input that carries no diff, naming what the
+// mode expects to be fed.
+func TestRunStdinEmpty(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"-", "--no-pager"}, strings.NewReader(""), &stdout, &stderr)
+	if code != 1 {
+		t.Fatalf("run = %d, want 1 (stderr: %s)", code, stderr.String())
+	}
+	if !strings.Contains(stderr.String(), "no diff on standard input") {
+		t.Errorf("stderr = %q, want the empty-input message", stderr.String())
+	}
+	if stdout.Len() != 0 {
+		t.Errorf("stdout = %q, want nothing rendered", stdout.String())
+	}
+}
