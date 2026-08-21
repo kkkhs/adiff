@@ -84,10 +84,28 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 2
 	}
 	if opts.annotate == "" {
+		// Ref-based modes are a deliberate act performed once per branch,
+		// where the walkthrough is the point. Standard input sits behind
+		// `git config core.pager 'adiff -'` and fires on every git diff
+		// typed, so it stays quiet until asked.
 		opts.annotate = "auto"
+		if opts.stdin {
+			opts.annotate = "never"
+		}
 	}
 	var branch *gitdiff.Branch
-	if opts.prNumber > 0 {
+	if opts.stdin {
+		branch, err = gitdiff.ParseStream(stdin)
+		if err != nil {
+			fmt.Fprintf(stderr, "adiff: %v\n", err)
+			return 1
+		}
+		if len(branch.Commits) == 0 && len(branch.Unstaged) == 0 {
+			fmt.Fprintln(stderr, "adiff: nothing to show: no diff on standard input "+
+				"(expected `git diff` or `git log -p` output)")
+			return 1
+		}
+	} else if opts.prNumber > 0 {
 		var cleanup func()
 		branch, cleanup, err = pr.Collect("", opts.prNumber, stderr, opts.diff)
 		if err != nil {
@@ -211,7 +229,6 @@ func parseOptions(args []string, stderr io.Writer) (options, error) {
 		if opts.diff.FiltersContent() || opts.diff.UnifiedSet {
 			return options{}, usagef("- reads a diff from standard input, so git diff options do not apply")
 		}
-		return options{}, usagef("reading a diff from standard input is not implemented yet")
 	}
 	return opts, nil
 }
@@ -240,10 +257,13 @@ func newFlagSet(opts *options) *pflag.FlagSet {
 func writeUsage(w io.Writer, fs *pflag.FlagSet) {
 	fmt.Fprintf(w, "usage: adiff [flags] [<base-ref>] [-- <pathspec>...]\n")
 	fmt.Fprintf(w, "       adiff [flags] <a>..<b> [-- <pathspec>...]\n")
-	fmt.Fprintf(w, "       adiff [flags] pr <number> [-- <pathspec>...]\n\n")
+	fmt.Fprintf(w, "       adiff [flags] pr <number> [-- <pathspec>...]\n")
+	fmt.Fprintf(w, "       adiff [flags] -\n\n")
 	fmt.Fprintf(w, "Render the current branch against its merge base as an annotated walkthrough,\n")
-	fmt.Fprintf(w, "an explicit commit range (head b against merge-base(a, b)), or a GitHub pull\n")
-	fmt.Fprintf(w, "request resolved via gh.\n\n")
+	fmt.Fprintf(w, "an explicit commit range (head b against merge-base(a, b)), a GitHub pull\n")
+	fmt.Fprintf(w, "request resolved via gh, or a diff read from standard input. Standard input\n")
+	fmt.Fprintf(w, "does not annotate unless asked; every other mode does when stdout is a\n")
+	fmt.Fprintf(w, "terminal.\n\n")
 	fs.SetOutput(w)
 	fs.PrintDefaults()
 }

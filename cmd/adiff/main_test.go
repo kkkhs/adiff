@@ -163,14 +163,13 @@ func TestParseOptionsStdinReserved(t *testing.T) {
 			t.Errorf("parseOptions(%v) err = %v, want the standard input reservation", args, err)
 		}
 	}
-	// A bare "-" is a usage error only because stdin mode is unimplemented;
-	// what matters here is that it is never read as a base ref.
+	// A bare "-" selects stdin mode and is never read as a base ref.
 	got, err := parseOptions([]string{"-"}, io.Discard)
-	if err == nil {
-		t.Fatalf("parseOptions(-) = %+v, want an error until stdin mode lands", got)
+	if err != nil {
+		t.Fatalf("parseOptions(-): %v", err)
 	}
-	if got.baseRef == "-" {
-		t.Errorf("- resolved as a base ref")
+	if !got.stdin || got.baseRef != "" {
+		t.Errorf("parseOptions(-) = %+v, want stdin mode with no base ref", got)
 	}
 }
 
