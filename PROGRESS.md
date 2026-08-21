@@ -41,6 +41,27 @@ v0.2.0 (2026-08-18, spend limit excluded at user request):
 - [x] 27. feat: commit-range arguments and --jobs flag (d6a60ac)
 - [x] 28. docs: README for ranges, parallel annotation, and word-level highlighting (4fa4a4e)
 
+v0.3.0 (2026-08-21):
+
+- [x] 29. docs: spec v0.3.0 scope (a1ec1ff)
+- [x] 30. refactor(cmd): thread io through run (7e00c80)
+- [x] 31. feat(cmd): parse flags with pflag (17ed704)
+- [x] 32. test(cmd): flag, positional, and exit-code parsing (b6c9a5a)
+- [x] 33. feat(gitdiff): git-native diff options and pathspec pass-through (7a55505)
+- [x] 34. test(gitdiff): assert emitted git argv for diff options (a196969)
+- [x] 35. feat(cmd): git diff pass-through flags and pathspecs (68a0169)
+- [x] 36. test(cmd): pass-through flags and pathspec splitting (4034508)
+- [x] 37. feat(cmd): --ai shorthand and $ADIFF_ANNOTATE (e56e28d)
+- [x] 38. test(cmd): annotation mode resolution (d28b6b2)
+- [x] 39. feat(gitdiff): parse diffs and git log -p from a stream (a948d51)
+- [x] 40. test(gitdiff): stream parsing and log-vs-collect parity (0cdfc4e)
+- [x] 41. feat(render): branch title override and unstaged section label (a1f185e)
+- [x] 42. test(render): golden for the stdin patch section (b7e4c8e)
+- [x] 43. feat(annotate): generalize the empty-SHA section contract (001df0d)
+- [x] 44. feat(cmd): read a diff from standard input with - (acb5dac)
+- [x] 45. test(cmd): stdin mode dispatch (cb165a9)
+- [x] 46. docs: README for v0.3.0 (41e7400)
+
 Wave 1 (parallel, disjoint): agent R owns internal/render (23+24); agent P owns
 internal/annotate (25+26). Wave 2 (serial, main.go): agent W owns cmd/adiff and
 README.md (27+28).
@@ -251,6 +272,49 @@ races (preallocated slots, ordered feed, mutex'd counter) and green under
 -race -count=2; Jobs=1 pins the serial sequence for order-dependent tests;
 range/three-dot/one-sided/--jobs usage errors smoke-verified along with
 regression checks on base and pr modes.
+
+### v0.3.0 tasks 29-46 (verified 2026-08-21)
+
+```
+$ go test -race -count=1 ./...                     all packages ok
+$ gofmt -l cmd internal proto                      (empty)
+$ golangci-lint run ./...                          0 issues.
+$ go vet ./...                                     exit 0
+$ make generate && git diff --exit-code gen/ proto/   clean (task 43)
+```
+
+End to end against this repository, no model calls:
+
+```
+$ adiff --annotate=never --no-pager                18 commits, unchanged shape
+$ adiff --annotate=never -- internal/render/       narrowed to 3 commits
+$ adiff --annotate=never -w -U10 origin/main       18 commits, ten-line context
+$ git diff | adiff -                               exit 1, clean worktree
+$ git log -p --reverse origin/main..HEAD | adiff - "standard input (18 commits)"
+$ git show HEAD | adiff -                          "standard input (1 commit)"
+$ ADIFF_ANNOTATE=never adiff --color=never --no-pager | grep -c $'\e'   0
+$ adiff -annotate=never                            exit 2, names --annotate
+$ adiff --annotate=never -- no/such                exit 1, names the filter
+```
+
+Annotated runs, with $ADIFF_CACHE_DIR pointed at a scratch directory since
+task 43 bumps promptSchemaVersion:
+
+```
+$ git show a1f185e | adiff - --ai         $0.2865 (1 claude call)
+$ git show a1f185e | adiff - --ai         $0.0000 (replayed from cache)
+$ git show a1f185e | adiff -              rendered, no claude call
+$ adiff main --no-pager   (under a pty)   $0.2477 (1 claude call)
+```
+
+The piped no-annotation claim was checked with a stub `claude` on PATH that
+touches a marker file: the marker never appeared. The annotated stdin run
+reads as a patch, not as "these uncommitted changes", which is what task 43's
+reword bought. Review notes: --unified registers with default 3 for --help but
+zeroes when unset, so a configured diff.context survives; the combined-diff
+filter was confirmed to have teeth by parsing the same input through parseDiff
+directly, where gen.go's paths get rewritten to f.txt; the stdin golden was
+generated with -update scoped to its own test and no existing golden moved.
 
 ### Tasks 2+3 review note
 
