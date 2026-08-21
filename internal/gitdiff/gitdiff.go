@@ -75,8 +75,16 @@ type Branch struct {
 	// Unstaged holds uncommitted work: staged and unstaged edits to tracked
 	// files (git diff HEAD) followed by untracked files represented as
 	// added files. Empty when the worktree is clean, and always empty for
-	// CollectRange.
+	// CollectRange. ParseStream reuses it for the files a stream carries
+	// outside any commit.
 	Unstaged []File
+	// Title overrides the walkthrough's heading line. Empty means the
+	// branch-against-base heading built from Name, BaseRef, and the commit
+	// count.
+	Title string
+	// UnstagedLabel overrides the heading of the Unstaged section. Empty
+	// means "Unstaged".
+	UnstagedLabel string
 }
 
 // Commit is one commit and its parsed diff.
