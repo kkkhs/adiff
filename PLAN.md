@@ -355,6 +355,51 @@ experience.
   hint to use two dots; everything else stays a base ref. `--jobs` wires
   Options.Jobs through main.
 
+## v0.3.0 scope (approved 2026-08-21)
+
+Three features that expose the renderer's standalone value and give adiff a way to
+accept a diff from anywhere. Git's output-format flags (`--stat`, `--numstat`,
+`--name-only`, `--raw`, `-y`, `-c`) are out of scope, since they replace the output
+adiff exists to produce, as is `diff(1)` parity proper (two file paths, `-e`,
+`--label`), which is a different program.
+
+### Per-mode annotation default (cmd/adiff)
+
+- Ref-based modes keep `--annotate=auto`: `adiff` with no arguments is a deliberate
+  act performed once per branch, and the walkthrough is why the tool exists. Stdin
+  mode defaults to `never`, because it exists to sit behind
+  `git config core.pager 'adiff -'` and fire on every `git diff` typed.
+- `--ai` is shorthand for `--annotate=always`; the later of the two on the command
+  line wins, so an alias stays overridable. `$ADIFF_ANNOTATE` supplies the mode when
+  no flag names one, in either direction. An invalid value is exit 2, matching an
+  invalid `--annotate`.
+
+### Stdin mode (cmd/adiff, internal/gitdiff)
+
+- `git diff <any flags> | adiff -` and `git log -p --reverse main..HEAD | adiff -`
+  render through the existing walkthrough renderer. Git does the argument parsing,
+  which buys complete git-diff parity for free.
+- `gitdiff.ParseStream` splits a stream on `commit <sha>` headers at column 0,
+  reconstructing per-commit sections; files before the first header, and a stream
+  with no headers at all, land in the patch section, which reuses `Branch.Unstaged`
+  under the label "Patch". A commit `git log -p` lists with no files (a merge) is
+  kept: the heading with nothing under it is the truthful statement that the merge
+  contributed nothing to this view.
+- Stdin mode is the explicit `-` argument, never inferred from a piped stdin, and no
+  git command runs in it. Unsupported input: `--graph`, custom `--format=`, and the
+  combined diffs `git show <merge>` emits.
+
+### Git-native diff flags (cmd/adiff, internal/gitdiff, internal/pr)
+
+- Pathspecs after `--`, plus `-U<n>`, `-w`, `-b`, and `--ignore-blank-lines`, pass
+  through to the `git show`, `git diff`, and `git log` invocations. A zero
+  `DiffOptions` reproduces today's argv byte for byte, so the user's configured
+  `diff.context` is never silently overridden.
+- `git log -- <spec>` filters by TREESAME rather than by diff content, so a filter
+  can leave a listed commit with an empty patch. Commits emptied by a filter are
+  dropped, but only when a filter is active, which keeps `k/N` numbering contiguous
+  and stops adiff paying for an annotation request over an empty patch.
+
 ## Implementation plan (by commit)
 
 Follow COMMITTING.md conventions (conventional commits, one concern per commit, commit

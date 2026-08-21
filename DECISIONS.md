@@ -66,3 +66,40 @@ One line per judgment call: what was decided, why, what was rejected.
 - 2026-08-18: Base ref is a positional argument only; no separate --base flag. The
   plan's product requirements specify a positional arg while the commit list mentions a
   --base flag; one knob avoids duplicate configuration. Rejected supporting both.
+- 2026-08-21: The annotation default is per invocation mode, not global. `adiff` and
+  `adiff <ref>` keep auto; `adiff -` defaults to never. One global default cannot serve
+  both a once-per-branch walkthrough and a pager that fires on every `git diff`, and the
+  exact-match cache replays an unchanged branch for $0.00, so spend lands only where the
+  diff changed. Rejected: a global flip to never, which would break existing users and
+  hide the feature the tool exists for on first run.
+- 2026-08-21: `--ai` is sugar for `--annotate=always`, not a third knob. The later of
+  the two on the command line wins, so `alias ad='adiff --ai'` stays overridable by
+  `ad --annotate=never`. `--ai=false` is a no-op rather than an override.
+- 2026-08-21: An invalid `$ADIFF_ANNOTATE` is exit 2, matching an invalid `--annotate`.
+  Silent fallback would leave someone who typed `ADIFF_ANNOTATE=alway` permanently
+  un-annotated with no signal.
+- 2026-08-21: pflag replaces stdlib flag. `ArgsLenAtDash()` splits refs from pathspecs,
+  interspersed parsing deletes parseInterleaved outright, `-U10` parses as an attached
+  shorthand where stdlib reads the name as `U10`, and ContinueOnError makes `run`
+  testable instead of calling os.Exit inside the parser. Rejected: hand-rolling roughly
+  70 lines of argv normalization to reimplement a stable zero-dependency library. The
+  break to own is that single-dash long flags (`-annotate=never`) no longer parse.
+- 2026-08-21: Stdin mode is the explicit `-` argument, never inferred from a piped
+  stdin. adiff already runs with stdin redirected under CI and agent harnesses, and
+  inference would silently flip those from "show my branch" to exit 1 with no flag to
+  override.
+- 2026-08-21: Header-less stdin reuses Branch.Unstaged instead of a synthetic commit
+  SHA. The empty short SHA is already the designated marker for the commit-less section
+  throughout annotate, and per-commit cache keys already blank the SHA before hashing,
+  so a repeated `git diff | adiff -` replays from cache. Branch gains Title and
+  UnstagedLabel overrides, both empty by default, so every existing golden stays
+  byte-identical.
+- 2026-08-21: Merge commits `git log -p` lists with zero files are kept. A heading with
+  nothing under it is the truthful statement that the merge contributed nothing to this
+  view, and Collect already keeps empty commits.
+- 2026-08-21: DiffOptions carries `UnifiedSet bool` rather than a `*int`, so the zero
+  value means unset while `-U0` stays expressible without clunky test literals. Commits
+  a filter empties are dropped only when a filter is active.
+- 2026-08-21: validate.go's `who = "unstaged"` stderr fallback keeps its wording under
+  the patch label. Threading the section label through Options to fix one diagnostic
+  string is not worth the plumbing.
