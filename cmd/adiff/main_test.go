@@ -297,3 +297,86 @@ func TestParseOptionsDiffFlagErrors(t *testing.T) {
 		}
 	}
 }
+
+// TestParseOptionsAnnotateLast checks the encounter-order tracking that makes
+// --ai and --annotate resolve last-wins, and that --ai=false chooses nothing.
+func TestParseOptionsAnnotateLast(t *testing.T) {
+	tests := []struct {
+		args     []string
+		wantLast string
+		wantFlag string
+	}{
+		{nil, "", "auto"},
+		{[]string{"--ai"}, "ai", "auto"},
+		{[]string{"--annotate=never"}, "annotate", "never"},
+		{[]string{"--ai", "--annotate=never"}, "annotate", "never"},
+		{[]string{"--annotate=never", "--ai"}, "ai", "never"},
+		{[]string{"--ai=false"}, "", "auto"},
+		{[]string{"--annotate=auto"}, "annotate", "auto"},
+	}
+	for _, tt := range tests {
+		got, err := parseOptions(tt.args, io.Discard)
+		if err != nil {
+			t.Fatalf("parseOptions(%v): %v", tt.args, err)
+		}
+		if got.annotateLast != tt.wantLast || got.annotate != tt.wantFlag {
+			t.Errorf("parseOptions(%v) last = %q, --annotate = %q; want %q, %q",
+				tt.args, got.annotateLast, got.annotate, tt.wantLast, tt.wantFlag)
+		}
+	}
+}
+
+// TestResolveAnnotate covers the precedence rule: whichever flag came last
+// wins, an explicit flag beats the environment, and neither choosing leaves
+// the mode to the caller as "".
+func TestResolveAnnotate(t *testing.T) {
+	tests := []struct {
+		name            string
+		flag, last, env string
+		want            string
+		wantErr         string
+	}{
+		{name: "nothing chosen", flag: "auto", want: ""},
+		{name: "ai", flag: "auto", last: "ai", want: "always"},
+		{name: "explicit never", flag: "never", last: "annotate", want: "never"},
+		{name: "explicit auto", flag: "auto", last: "annotate", want: "auto"},
+		{name: "ai after annotate", flag: "never", last: "ai", want: "always"},
+		{name: "annotate after ai", flag: "never", last: "annotate", want: "never"},
+		{name: "environment alone", flag: "auto", env: "never", want: "never"},
+		{name: "flag beats environment", flag: "always", last: "annotate", env: "never", want: "always"},
+		{name: "ai beats environment", flag: "auto", last: "ai", env: "never", want: "always"},
+		{name: "invalid environment", flag: "auto", env: "alway", wantErr: "$ADIFF_ANNOTATE"},
+		{name: "invalid flag", flag: "alway", last: "annotate", wantErr: "--annotate value"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := resolveAnnotate(tt.flag, tt.last, tt.env)
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("err = %v, want it to name %s", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != tt.want {
+				t.Errorf("resolveAnnotate(%q, %q, %q) = %q, want %q",
+					tt.flag, tt.last, tt.env, got, tt.want)
+			}
+		})
+	}
+}
+
+// TestRunAnnotateEnvExitCode checks that a bad $ADIFF_ANNOTATE stops the run
+// with the same exit code an invalid --annotate gets, before any git command.
+func TestRunAnnotateEnvExitCode(t *testing.T) {
+	t.Setenv("ADIFF_ANNOTATE", "alway")
+	var stdout, stderr bytes.Buffer
+	if code := run(nil, strings.NewReader(""), &stdout, &stderr); code != 2 {
+		t.Errorf("run = %d, want 2 (stderr: %s)", code, stderr.String())
+	}
+	if !strings.Contains(stderr.String(), "ADIFF_ANNOTATE") {
+		t.Errorf("stderr = %q, want it to name the environment variable", stderr.String())
+	}
+}
