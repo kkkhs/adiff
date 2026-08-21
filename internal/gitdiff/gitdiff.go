@@ -52,10 +52,11 @@ func (o DiffOptions) pathspecArgs() []string {
 	return append([]string{"--"}, o.Pathspecs...)
 }
 
-// filtersContent reports whether the options can leave a commit git listed
+// FiltersContent reports whether the options can leave a commit git listed
 // with an empty patch: pathspecs select paths, and the whitespace options can
-// reduce a whole commit to nothing.
-func (o DiffOptions) filtersContent() bool {
+// reduce a whole commit to nothing. Callers use it to say so when a run finds
+// nothing to show.
+func (o DiffOptions) FiltersContent() bool {
 	return len(o.Pathspecs) > 0 || o.IgnoreAllSpace || o.IgnoreSpaceChange || o.IgnoreBlankLines
 }
 

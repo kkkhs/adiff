@@ -137,7 +137,7 @@ func collectCommits(r runner, mergeBase, head string, opts DiffOptions) ([]Commi
 		for i := range c.Files {
 			detectGenerated(&c.Files[i])
 		}
-		if len(c.Files) == 0 && opts.filtersContent() {
+		if len(c.Files) == 0 && opts.FiltersContent() {
 			continue
 		}
 		commits = append(commits, c)

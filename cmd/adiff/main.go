@@ -23,18 +23,18 @@ import (
 )
 
 type options struct {
-	baseRef   string
-	headRef   string // non-empty means range mode (baseRef..headRef)
-	prNumber  int    // > 0 means pr mode
-	stdin     bool   // the `-` argument: read a diff from standard input
-	pathspecs []string
-	annotate  string
-	model     string
-	color     string
-	noPager   bool
-	refresh   bool
-	jobs      int
-	version   bool
+	baseRef  string
+	headRef  string // non-empty means range mode (baseRef..headRef)
+	prNumber int    // > 0 means pr mode
+	stdin    bool   // the `-` argument: read a diff from standard input
+	diff     gitdiff.DiffOptions
+	annotate string
+	model    string
+	color    string
+	noPager  bool
+	refresh  bool
+	jobs     int
+	version  bool
 }
 
 // usageError is a bad command line: run reports it as "adiff: <msg>" above
@@ -83,35 +83,32 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	var branch *gitdiff.Branch
 	if opts.prNumber > 0 {
 		var cleanup func()
-		branch, cleanup, err = pr.Collect("", opts.prNumber, stderr, gitdiff.DiffOptions{})
+		branch, cleanup, err = pr.Collect("", opts.prNumber, stderr, opts.diff)
 		if err != nil {
 			fmt.Fprintf(stderr, "adiff: %v\n", err)
 			return 1
 		}
 		defer cleanup()
 		if len(branch.Commits) == 0 {
-			fmt.Fprintf(stderr, "adiff: nothing to show: PR #%d has no commits beyond %s\n", opts.prNumber, branch.BaseRef)
-			return 1
+			return nothingToShow(stderr, opts, "PR #%d has no commits beyond %s", opts.prNumber, branch.BaseRef)
 		}
 	} else if opts.headRef != "" {
-		branch, err = gitdiff.CollectRange("", opts.baseRef, opts.headRef, gitdiff.DiffOptions{})
+		branch, err = gitdiff.CollectRange("", opts.baseRef, opts.headRef, opts.diff)
 		if err != nil {
 			fmt.Fprintf(stderr, "adiff: %v\n", err)
 			return 1
 		}
 		if len(branch.Commits) == 0 {
-			fmt.Fprintf(stderr, "adiff: nothing to show: %s has no commits beyond merge-base with %s\n", opts.headRef, opts.baseRef)
-			return 1
+			return nothingToShow(stderr, opts, "%s has no commits beyond merge-base with %s", opts.headRef, opts.baseRef)
 		}
 	} else {
-		branch, err = gitdiff.Collect("", opts.baseRef, gitdiff.DiffOptions{})
+		branch, err = gitdiff.Collect("", opts.baseRef, opts.diff)
 		if err != nil {
 			fmt.Fprintf(stderr, "adiff: %v\n", err)
 			return 1
 		}
 		if len(branch.Commits) == 0 && len(branch.Unstaged) == 0 {
-			fmt.Fprintf(stderr, "adiff: nothing to show: no commits ahead of %s and no uncommitted changes\n", branch.BaseRef)
-			return 1
+			return nothingToShow(stderr, opts, "no commits ahead of %s and no uncommitted changes", branch.BaseRef)
 		}
 	}
 
@@ -173,7 +170,17 @@ func parseOptions(args []string, stderr io.Writer) (options, error) {
 	rest := fs.Args()
 	pos := rest
 	if n := fs.ArgsLenAtDash(); n >= 0 {
-		pos, opts.pathspecs = rest[:n], rest[n:]
+		pos, opts.diff.Pathspecs = rest[:n], rest[n:]
+	}
+	// --unified registers with git's own default so --help reads right, but
+	// only an explicit flag propagates: otherwise a configured diff.context
+	// would be overridden by a value the user never chose.
+	opts.diff.UnifiedSet = fs.Changed("unified")
+	if !opts.diff.UnifiedSet {
+		opts.diff.Unified = 0
+	}
+	if opts.diff.UnifiedSet && opts.diff.Unified < 0 {
+		return options{}, usagef("invalid -U value %d (want zero or a positive count)", opts.diff.Unified)
 	}
 	if err := applyPositionals(&opts, pos); err != nil {
 		return options{}, err
@@ -182,6 +189,9 @@ func parseOptions(args []string, stderr io.Writer) (options, error) {
 		return options{}, usagef("invalid --jobs value %d (want zero or a positive count)", opts.jobs)
 	}
 	if opts.stdin {
+		if opts.diff.FiltersContent() || opts.diff.UnifiedSet {
+			return options{}, usagef("- reads a diff from standard input, so git diff options do not apply")
+		}
 		return options{}, usagef("reading a diff from standard input is not implemented yet")
 	}
 	return opts, nil
@@ -199,14 +209,18 @@ func newFlagSet(opts *options) *pflag.FlagSet {
 	fs.BoolVar(&opts.refresh, "refresh", false, "re-annotate even when a cached walkthrough exists")
 	fs.IntVar(&opts.jobs, "jobs", 0, "concurrent annotation requests in per-commit mode (default 4)")
 	fs.BoolVar(&opts.version, "version", false, "print version information and exit")
+	fs.IntVarP(&opts.diff.Unified, "unified", "U", 3, "lines of context in each hunk")
+	fs.BoolVarP(&opts.diff.IgnoreAllSpace, "ignore-all-space", "w", false, "ignore whitespace when comparing lines")
+	fs.BoolVarP(&opts.diff.IgnoreSpaceChange, "ignore-space-change", "b", false, "ignore changes in the amount of whitespace")
+	fs.BoolVar(&opts.diff.IgnoreBlankLines, "ignore-blank-lines", false, "ignore changes whose lines are all blank")
 	return fs
 }
 
 // writeUsage prints the usage block and the flag list to w.
 func writeUsage(w io.Writer, fs *pflag.FlagSet) {
-	fmt.Fprintf(w, "usage: adiff [flags] [<base-ref>]\n")
-	fmt.Fprintf(w, "       adiff [flags] <a>..<b>\n")
-	fmt.Fprintf(w, "       adiff [flags] pr <number>\n\n")
+	fmt.Fprintf(w, "usage: adiff [flags] [<base-ref>] [-- <pathspec>...]\n")
+	fmt.Fprintf(w, "       adiff [flags] <a>..<b> [-- <pathspec>...]\n")
+	fmt.Fprintf(w, "       adiff [flags] pr <number> [-- <pathspec>...]\n\n")
 	fmt.Fprintf(w, "Render the current branch against its merge base as an annotated walkthrough,\n")
 	fmt.Fprintf(w, "an explicit commit range (head b against merge-base(a, b)), or a GitHub pull\n")
 	fmt.Fprintf(w, "request resolved via gh.\n\n")
@@ -250,7 +264,7 @@ func applyPositionals(opts *options, pos []string) error {
 		if p != "-" {
 			continue
 		}
-		if len(pos) > 1 || len(opts.pathspecs) > 0 {
+		if len(pos) > 1 || len(opts.diff.Pathspecs) > 0 {
 			return usagef("- reads a diff from standard input and takes no other arguments")
 		}
 		opts.stdin = true
@@ -286,6 +300,18 @@ func applyPositionals(opts *options, pos []string) error {
 		return usagef("at most one base ref argument is allowed")
 	}
 	return nil
+}
+
+// nothingToShow reports an empty result on stderr and returns adiff's exit
+// code for it. Pathspecs and the whitespace options can empty a result that
+// would otherwise render, so the message names them when one is in play.
+func nothingToShow(stderr io.Writer, opts options, format string, args ...any) int {
+	msg := fmt.Sprintf(format, args...)
+	if opts.diff.FiltersContent() {
+		msg += " matching the given filters"
+	}
+	fmt.Fprintf(stderr, "adiff: nothing to show: %s\n", msg)
+	return 1
 }
 
 // runAnnotation decides whether to call Claude and does so. attempted reports
