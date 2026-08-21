@@ -26,7 +26,7 @@ import (
 // promptSchemaVersion stamps prompts and cache entries. Bump it whenever the
 // prompt or the expected reply shape changes incompatibly; cached entries
 // from older versions then stop matching.
-const promptSchemaVersion = 1
+const promptSchemaVersion = 2
 
 // DefaultTimeout bounds a single backend invocation when Options.Timeout is
 // unset. Generous on purpose: a large branch takes minutes to annotate.

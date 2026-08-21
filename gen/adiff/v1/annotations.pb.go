@@ -159,17 +159,20 @@ func (FileTreatment) EnumDescriptor() ([]byte, []int) {
 // the full diff content to annotate, organized commit by commit.
 type AnnotationRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Name of the branch being walked through (e.g. "pr/will/add-auth").
+	// Name of the branch being walked through (e.g. "pr/will/add-auth"), or
+	// "standard input" when adiff read the diff from a pipe.
 	Branch string `protobuf:"bytes,1,opt,name=branch,proto3" json:"branch,omitempty"`
 	// The base ref the branch is compared against (e.g. "origin/main"). The
-	// diff covers merge-base(base_ref, HEAD)..HEAD.
+	// diff covers merge-base(base_ref, HEAD)..HEAD. Empty when the diff came
+	// from standard input, which names no base.
 	BaseRef string `protobuf:"bytes,2,opt,name=base_ref,json=baseRef,proto3" json:"base_ref,omitempty"`
 	// The branch's commits in chronological order, oldest first. The reply's
 	// CommitAnnotation list should follow the same order.
 	Commits []*CommitInput `protobuf:"bytes,3,rep,name=commits,proto3" json:"commits,omitempty"`
-	// Uncommitted work (staged, unstaged, and untracked changes), if any.
+	// Changes that belong to no commit, if any: uncommitted work (staged,
+	// unstaged, and untracked), or a patch adiff read from standard input.
 	// Represented as a pseudo-commit whose short_sha is "" and whose subject
-	// and body are empty. Absent when the working tree is clean.
+	// and body are empty. Absent when there are none.
 	Unstaged      *CommitInput `protobuf:"bytes,4,opt,name=unstaged,proto3" json:"unstaged,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -237,7 +240,7 @@ func (x *AnnotationRequest) GetUnstaged() *CommitInput {
 type CommitInput struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Abbreviated commit hash (e.g. "a1b2c3d"). Empty string identifies the
-	// unstaged pseudo-commit.
+	// pseudo-commit holding changes that belong to no commit.
 	ShortSha string `protobuf:"bytes,1,opt,name=short_sha,json=shortSha,proto3" json:"short_sha,omitempty"`
 	// First line of the commit message.
 	Subject string `protobuf:"bytes,2,opt,name=subject,proto3" json:"subject,omitempty"`
@@ -463,8 +466,8 @@ type Walkthrough struct {
 	// order. Commits may be omitted (they render unannotated), but an entry
 	// whose short_sha matches no CommitInput is dropped.
 	Commits []*CommitAnnotation `protobuf:"bytes,2,rep,name=commits,proto3" json:"commits,omitempty"`
-	// Annotation for the unstaged pseudo-commit, if the request included one.
-	// Its short_sha must be "".
+	// Annotation for the pseudo-commit holding changes that belong to no
+	// commit, if the request included one. Its short_sha must be "".
 	Unstaged      *CommitAnnotation `protobuf:"bytes,3,opt,name=unstaged,proto3" json:"unstaged,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -526,8 +529,8 @@ func (x *Walkthrough) GetUnstaged() *CommitAnnotation {
 type CommitAnnotation struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Must exactly match the short_sha of a CommitInput from the request; use
-	// "" when annotating the unstaged pseudo-commit. Non-matching entries are
-	// dropped.
+	// "" when annotating the pseudo-commit holding changes that belong to no
+	// commit. Non-matching entries are dropped.
 	ShortSha string `protobuf:"bytes,1,opt,name=short_sha,json=shortSha,proto3" json:"short_sha,omitempty"`
 	// The commit paragraph: what the commit intends, drawn from its message and
 	// diff, and where it sits in the arc of the branch. Rendered before the

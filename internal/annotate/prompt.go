@@ -20,7 +20,7 @@ const (
 	// kindFull asks for the complete walkthrough of the whole request.
 	kindFull promptKind = iota
 	// kindCommit asks for the annotation of the request's single commit
-	// (or its unstaged pseudo-commit).
+	// (or the pseudo-commit for changes outside any commit).
 	kindCommit
 	// kindOverview asks only for the branch-level overview paragraph; the
 	// request carries commit metadata without hunk content.
@@ -67,9 +67,10 @@ func buildPrompt(kind promptKind, req *adiffv1.AnnotationRequest) (string, error
 
 	switch kind {
 	case kindCommit:
-		b.WriteString("The request below contains a single commit of a larger branch (or its\n")
-		b.WriteString("uncommitted pseudo-commit, whose shortSha is \"\"). Annotate that commit\n")
-		b.WriteString("only; the overview field will be ignored.\n\n")
+		b.WriteString("The request below contains a single commit of a larger branch, or the\n")
+		b.WriteString("pseudo-commit whose shortSha is \"\": changes that belong to no commit,\n")
+		b.WriteString("either uncommitted work or a patch read from standard input. Annotate\n")
+		b.WriteString("that section only; the overview field will be ignored.\n\n")
 	case kindOverview:
 		b.WriteString("The request below lists the branch's commits with messages only, no diff\n")
 		b.WriteString("content. Reply with a Walkthrough whose overview field holds the\n")
