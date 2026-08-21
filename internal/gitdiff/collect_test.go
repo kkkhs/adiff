@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -439,5 +440,158 @@ func TestUntrackedPaths(t *testing.T) {
 	want := []string{"sp ace.txt", "u.txt"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Errorf("untrackedPaths = %v, want %v", got, want)
+	}
+}
+
+// argvRunner records every git command line and replays canned stdout keyed
+// by subcommand, so the argv a call site emits can be asserted without a repo.
+type argvRunner struct {
+	out  map[string]string // subcommand -> stdout ("" when absent)
+	seen [][]string
+}
+
+func (a *argvRunner) run(args ...string) (string, error) {
+	a.seen = append(a.seen, append([]string(nil), args...))
+	return a.out[args[0]], nil
+}
+
+// first returns the first recorded command line whose subcommand is sub.
+func (a *argvRunner) first(t *testing.T, sub string) []string {
+	t.Helper()
+	for _, args := range a.seen {
+		if args[0] == sub {
+			return args
+		}
+	}
+	t.Fatalf("no %s command ran; recorded %v", sub, a.seen)
+	return nil
+}
+
+// oneCommitLog is a single `git log --format=%h%x1f%s%x1f%b%x1e` record.
+const oneCommitLog = "abc1234\x1ffeat: something\x1fbody\x1e"
+
+// TestCollectArgv pins the command lines Collect emits: with a zero
+// DiffOptions they are exactly what adiff ran before the options existed, and
+// with every option set each flag lands where git needs it, with the rev
+// always ahead of the pathspec separator and `git status` carrying pathspecs
+// alone (it rejects the diff options).
+func TestCollectArgv(t *testing.T) {
+	tests := []struct {
+		name   string
+		opts   DiffOptions
+		log    []string
+		show   []string
+		diff   []string
+		status []string
+	}{
+		{
+			name:   "zero options",
+			opts:   DiffOptions{},
+			log:    []string{"log", "--reverse", "--format=%h%x1f%s%x1f%b%x1e", "..HEAD"},
+			show:   []string{"show", "--format=", "--no-color", "-M", "abc1234"},
+			diff:   []string{"diff", "--no-color", "-M", "HEAD"},
+			status: []string{"status", "--porcelain", "-z", "--untracked-files=all"},
+		},
+		{
+			name: "every option",
+			opts: DiffOptions{
+				Unified: 10, UnifiedSet: true,
+				IgnoreAllSpace: true, IgnoreSpaceChange: true, IgnoreBlankLines: true,
+				Pathspecs: []string{"internal/", "*.go"},
+			},
+			log: []string{"log", "--reverse", "--format=%h%x1f%s%x1f%b%x1e", "..HEAD",
+				"--", "internal/", "*.go"},
+			show: []string{"show", "--format=", "--no-color", "-M",
+				"-U10", "-w", "-b", "--ignore-blank-lines", "abc1234", "--", "internal/", "*.go"},
+			diff: []string{"diff", "--no-color", "-M",
+				"-U10", "-w", "-b", "--ignore-blank-lines", "HEAD", "--", "internal/", "*.go"},
+			status: []string{"status", "--porcelain", "-z", "--untracked-files=all",
+				"--", "internal/", "*.go"},
+		},
+		{
+			name:   "zero context is explicit",
+			opts:   DiffOptions{UnifiedSet: true},
+			log:    []string{"log", "--reverse", "--format=%h%x1f%s%x1f%b%x1e", "..HEAD"},
+			show:   []string{"show", "--format=", "--no-color", "-M", "-U0", "abc1234"},
+			diff:   []string{"diff", "--no-color", "-M", "-U0", "HEAD"},
+			status: []string{"status", "--porcelain", "-z", "--untracked-files=all"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := &argvRunner{out: map[string]string{"log": oneCommitLog}}
+			if _, err := collect(r, "main", tt.opts); err != nil {
+				t.Fatal(err)
+			}
+			for sub, want := range map[string][]string{
+				"log": tt.log, "show": tt.show, "diff": tt.diff, "status": tt.status,
+			} {
+				if got := r.first(t, sub); !reflect.DeepEqual(got, want) {
+					t.Errorf("%s argv =\n %v\nwant\n %v", sub, got, want)
+				}
+			}
+		})
+	}
+}
+
+// TestCollectPathspecLimitsCommits runs a real repo: a pathspec keeps only
+// the commits that touch matching paths, and -w drops a commit whose only
+// change is whitespace, so k/N numbering never counts an empty patch.
+func TestCollectPathspecLimitsCommits(t *testing.T) {
+	isolateGitEnv(t)
+	work := t.TempDir()
+	gitT(t, work, "init", "-q")
+	writeFile(t, filepath.Join(work, "keep.txt"), "alpha\nbeta\n")
+	writeFile(t, filepath.Join(work, "other.txt"), "one\n")
+	gitT(t, work, "add", "-A")
+	gitT(t, work, "commit", "-q", "-m", "base")
+	gitT(t, work, "switch", "-q", "-c", "feature")
+
+	writeFile(t, filepath.Join(work, "keep.txt"), "alpha\nbeta changed\n")
+	gitT(t, work, "add", "-A")
+	gitT(t, work, "commit", "-q", "-m", "touch keep")
+	writeFile(t, filepath.Join(work, "other.txt"), "two\n")
+	gitT(t, work, "add", "-A")
+	gitT(t, work, "commit", "-q", "-m", "touch other")
+	writeFile(t, filepath.Join(work, "keep.txt"), "alpha\nbeta    changed\n")
+	gitT(t, work, "add", "-A")
+	gitT(t, work, "commit", "-q", "-m", "whitespace only")
+
+	all, err := Collect(work, "main", DiffOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(all.Commits) != 3 {
+		t.Fatalf("unfiltered = %d commits, want 3", len(all.Commits))
+	}
+
+	limited, err := Collect(work, "main", DiffOptions{Pathspecs: []string{"keep.txt"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(limited.Commits) != 2 {
+		t.Fatalf("pathspec keep.txt = %d commits, want 2: %+v", len(limited.Commits), limited.Commits)
+	}
+	for _, c := range limited.Commits {
+		for _, f := range c.Files {
+			if f.Path != "keep.txt" {
+				t.Errorf("commit %s carries %s, outside the pathspec", c.Subject, f.Path)
+			}
+		}
+	}
+
+	ignored, err := Collect(work, "main", DiffOptions{
+		Pathspecs:      []string{"keep.txt"},
+		IgnoreAllSpace: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ignored.Commits) != 1 {
+		t.Fatalf("-w = %d commits, want 1 (the whitespace-only commit is empty): %+v",
+			len(ignored.Commits), ignored.Commits)
+	}
+	if ignored.Commits[0].Subject != "touch keep" {
+		t.Errorf("kept commit = %q, want %q", ignored.Commits[0].Subject, "touch keep")
 	}
 }

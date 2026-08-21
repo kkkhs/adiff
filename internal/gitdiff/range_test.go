@@ -2,6 +2,7 @@ package gitdiff
 
 import (
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -122,5 +123,33 @@ func TestCollectRangeErrors(t *testing.T) {
 	if _, err := CollectRange(t.TempDir(), "main", "A", DiffOptions{}); err == nil ||
 		!strings.Contains(err.Error(), "not a git repository") {
 		t.Errorf("non-repo: err = %v", err)
+	}
+}
+
+// TestCollectRangeArgv pins CollectRange's command lines: the same log and
+// show forms Collect emits, and no diff or status command, since a range has
+// no unstaged section.
+func TestCollectRangeArgv(t *testing.T) {
+	opts := DiffOptions{
+		Unified: 3, UnifiedSet: true,
+		IgnoreSpaceChange: true,
+		Pathspecs:         []string{"internal/"},
+	}
+	r := &argvRunner{out: map[string]string{"log": oneCommitLog}}
+	if _, err := collectRange(r, "main", "feature", opts); err != nil {
+		t.Fatal(err)
+	}
+	wantLog := []string{"log", "--reverse", "--format=%h%x1f%s%x1f%b%x1e", "..feature", "--", "internal/"}
+	if got := r.first(t, "log"); !reflect.DeepEqual(got, wantLog) {
+		t.Errorf("log argv =\n %v\nwant\n %v", got, wantLog)
+	}
+	wantShow := []string{"show", "--format=", "--no-color", "-M", "-U3", "-b", "abc1234", "--", "internal/"}
+	if got := r.first(t, "show"); !reflect.DeepEqual(got, wantShow) {
+		t.Errorf("show argv =\n %v\nwant\n %v", got, wantShow)
+	}
+	for _, args := range r.seen {
+		if args[0] == "diff" || args[0] == "status" {
+			t.Errorf("range collection ran %v, which belongs to the unstaged section", args)
+		}
 	}
 }

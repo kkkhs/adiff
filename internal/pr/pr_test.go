@@ -272,3 +272,27 @@ func TestCollectInvalidNumber(t *testing.T) {
 		t.Errorf("number -3: err = %v", err)
 	}
 }
+
+// TestCollectDiffOptions checks that pr mode forwards DiffOptions to
+// CollectRange: a pathspec matching only the second commit's file leaves that
+// commit alone in the walkthrough.
+func TestCollectDiffOptions(t *testing.T) {
+	isolateGitEnv(t)
+	work := prFixture(t, true)
+	installGH(t, `printf '%s' '`+ghJSON+`'`)
+
+	b, cleanup, err := Collect(work, 7, nil, gitdiff.DiffOptions{Pathspecs: []string{"g.txt"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+	if len(b.Commits) != 1 {
+		t.Fatalf("got %d commits, want 1: %+v", len(b.Commits), b.Commits)
+	}
+	if b.Commits[0].Subject != "second on feature" {
+		t.Errorf("kept commit = %q, want %q", b.Commits[0].Subject, "second on feature")
+	}
+	if len(b.Commits[0].Files) != 1 || b.Commits[0].Files[0].Path != "g.txt" {
+		t.Errorf("files = %+v, want g.txt alone", b.Commits[0].Files)
+	}
+}
