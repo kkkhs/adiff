@@ -63,6 +63,9 @@ adiff                 # walk the branch against the auto-detected default branch
 adiff origin/main     # explicit base ref
 adiff v0.1.0..HEAD    # explicit range: head vs its merge base with v0.1.0
 adiff pr 1234         # walk a pull request resolved via gh
+adiff -- internal/    # limit the walkthrough to one directory
+adiff -w -U10 origin/main           # ignore whitespace, ten lines of context
+git diff | adiff -                  # render a diff from standard input
 adiff --annotate=never --no-pager   # fast plain walkthrough, no model call
 ```
 
@@ -91,12 +94,24 @@ walkthrough title uses the PR's branch names and notes the PR number.
 
 | Flag | Default | Meaning |
 |------|---------|---------|
-| `--annotate` | `auto` | Annotate via Claude: `auto`, `always`, or `never` |
+| `--annotate` | `auto` (`never` for `-`) | Annotate via Claude: `auto`, `always`, or `never` |
+| `--ai` | `false` | Shorthand for `--annotate=always` |
 | `--model` | `$ADIFF_MODEL` | Model passed through to `claude --model` |
 | `--color` | `auto` | Colorize output: `auto`, `always`, or `never` |
 | `--no-pager` | `false` | Do not pipe output through a pager |
 | `--refresh` | `false` | Re-annotate even when a cached walkthrough exists |
 | `--jobs` | `0` | Concurrent annotation requests in per-commit mode (`0` means the default of 4, `1` is serial) |
+| `-U`, `--unified` | git's `diff.context` | Lines of context in each hunk |
+| `-w`, `--ignore-all-space` | `false` | Ignore whitespace when comparing lines |
+| `-b`, `--ignore-space-change` | `false` | Ignore changes in the amount of whitespace |
+| `--ignore-blank-lines` | `false` | Ignore changes whose lines are all blank |
+
+Anything after `--` is a git pathspec, so `adiff origin/main -- internal/render/ '*.go'`
+narrows the walkthrough the way `git diff` would. The four diff flags pass straight
+through to the `git show`, `git diff`, and `git log` commands adiff runs; leave `-U` off
+and your configured `diff.context` applies. A filter that matches nothing exits 1 and
+says the filter is why. Git's output-format flags (`--stat`, `--name-only`, `--raw`) are
+not accepted: they replace the output adiff exists to produce.
 
 Output goes through a pager when stdout is a TTY: `$ADIFF_PAGER`, then `$PAGER`, then
 `less -RFX`. Exit codes: 0 on rendered output (including the unannotated fallback), 1
@@ -109,11 +124,21 @@ per-word emphasis would just be noise.
 
 ## Annotation modes
 
-`--annotate=auto` (the default) annotates only when stdout is a TTY. A non-TTY consumer
+The default is per mode. Ref-based modes (`adiff`, `adiff <base>`, `adiff <a>..<b>`,
+`adiff pr <n>`) default to `auto`, because running one is a deliberate act performed
+once per branch and the walkthrough is the reason the tool exists. Standard input
+defaults to `never`, because it sits behind `git config core.pager` and fires on every
+`git diff` typed. `--ai` is shorthand for `--annotate=always`, and the later of the two
+on the command line wins, so `alias ad='adiff --ai'` stays overridable with
+`ad --annotate=never`. `$ADIFF_ANNOTATE` supplies the mode when no flag names one, in
+either direction (`ADIFF_ANNOTATE=never adiff`, `ADIFF_ANNOTATE=auto git diff | adiff -`);
+an invalid value exits 2 rather than leaving you silently un-annotated.
+
+`--annotate=auto` annotates only when stdout is a TTY. A non-TTY consumer
 is a script or an agent that can read the raw structure itself; spawning a nested
 `claude -p` there wastes a model call and, under an agent's command timeout, likely gets
 killed mid-run. When auto skips for this reason, adiff prints one stderr line saying so
-and naming `--annotate=always` to force. Color and paging follow the same TTY detection,
+and naming `--ai` to force. Color and paging follow the same TTY detection,
 so agent-invoked runs get plain, uncolored, unpaged text by default.
 
 `--annotate=always` forces the Claude call even without a TTY (nested `claude -p` from
@@ -124,6 +149,42 @@ development.
 Annotation failure is never fatal. If the Claude call fails or returns something that
 does not parse after one retry, adiff renders the full unannotated walkthrough anyway
 with a warning banner at the top. Hunks the model failed to annotate still render.
+
+## Reading a diff from standard input
+
+`adiff -` renders a diff someone else produced:
+
+```
+git diff | adiff -
+git diff --cached | adiff -
+git log -p --reverse origin/main..HEAD | adiff -
+git show HEAD | adiff -
+```
+
+Git parses the arguments, so every `git diff` flag works, including the ones adiff does
+not implement itself. A `git log -p` stream reconstructs its per-commit sections from
+the `commit <sha>` headers; a plain diff has no headers and renders as a single Patch
+section. A merge commit that `git log -p` lists without a diff keeps its heading with
+nothing under it, which is the truthful statement that the merge contributed nothing to
+this view.
+
+This is also how adiff works as a pager:
+
+```
+git config core.pager 'adiff -'
+```
+
+Every `git diff`, `git show`, and `git log -p` then renders through adiff, with syntax
+highlighting, line-number gutters, and word-level emphasis, and without annotation or a
+model call. Pass `--ai` (`git diff | adiff - --ai`) or set `ADIFF_ANNOTATE=auto` when you
+want the editorial layer on a piped diff.
+
+Standard input mode is the explicit `-` argument, never inferred from a pipe: adiff runs
+with stdin redirected under CI and agent harnesses, and inferring would silently turn
+those runs into "no diff on standard input". It takes no other argument, and the git diff
+flags do not apply, since no git command runs. Three inputs are unsupported: `--graph`
+decoration (its prefixes hide the headers, so nothing parses), a custom `--format=`, and
+the combined diffs `git show` emits for a merge, which are dropped rather than rendered.
 
 ## Model selection
 
