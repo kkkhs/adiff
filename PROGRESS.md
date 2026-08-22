@@ -87,6 +87,14 @@ Makefile, cmd/adiff/main.go.
 
 ## Published
 
+v0.3.0 tagged at cfafbd6 and released 2026-08-21:
+https://github.com/willfindlay/adiff/releases/tag/v0.3.0. Standard input mode
+(`adiff -`), git-native diff flags and pathspecs, and `--ai` with
+`$ADIFF_ANNOTATE`, plus the five commits that had been sitting unreleased on
+main since v0.2.0 (`--version`, the CI workflow and its toolchain fix, the PR
+template, README badges). Breaking change called out in the notes: single-dash
+long flags stopped parsing when pflag replaced stdlib flag.
+
 v0.2.0 tagged and released 2026-08-18 with word-level intra-line highlighting,
 commit-range arguments, parallel per-commit annotation (--jobs), and a README
 example gallery generated from live annotated runs on this repo's own history
