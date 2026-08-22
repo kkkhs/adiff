@@ -1,11 +1,14 @@
 package render
 
 import (
+	"bufio"
 	"bytes"
 	"flag"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"unicode/utf8"
 
 	adiffv1 "github.com/willfindlay/adiff/gen/adiff/v1"
 	"github.com/willfindlay/adiff/internal/gitdiff"
@@ -529,5 +532,29 @@ func TestExpandTabs(t *testing.T) {
 	}
 	if got := expandTabs("ab\tc"); got != "ab      c" {
 		t.Errorf("expandTabs(ab\\tc) = %q", got)
+	}
+}
+
+func TestAnnotationBlockQuote(t *testing.T) {
+	long := strings.Repeat("word ", 60)
+	for _, width := range []int{80, 200} {
+		var buf bytes.Buffer
+		r := &renderer{w: bufio.NewWriter(&buf), width: width}
+		r.annotation(11, long)
+		if err := r.w.Flush(); err != nil {
+			t.Fatal(err)
+		}
+		lines := strings.Split(strings.TrimSuffix(buf.String(), "\n"), "\n")
+		if len(lines) < 2 {
+			t.Fatalf("width %d: annotation did not wrap: %q", width, lines)
+		}
+		for _, l := range lines {
+			if !strings.HasPrefix(l, strings.Repeat(" ", 11)+annotationRail+" ") {
+				t.Errorf("width %d: line missing rail: %q", width, l)
+			}
+			if n := utf8.RuneCountInString(l); n > maxAnnotationWidth+13 {
+				t.Errorf("width %d: line runs to %d columns: %q", width, n, l)
+			}
+		}
 	}
 }
