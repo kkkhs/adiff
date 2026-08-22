@@ -17,20 +17,20 @@ internal/math/adder.go
       5 +  The comment spans several lines to
       6 +  prove cross-line state carry works.
       7 +  */
-   A block comment documents Add; it spans several lines so the highlighter must carry comment state
-   across line boundaries.
+        │ A block comment documents Add; it spans several lines so the highlighter must
+        │ carry comment state across line boundaries.
       8 +  func Add(a, b int) int {
       9 +          return a + b
      10 +  }
   3  11    // Sub subtracts b from a.
-   The implementation itself is a one-liner.
+        │ The implementation itself is a one-liner.
 
 @@ -20,3 +28,3 @@
  20  28    func Sub(a, b int) int {
  21     -          return a - b - 0
      29 +          return a - b
  22  30    }
-   (no annotation)
+        (no annotation)
 
 Commit 2/2 -- def5678 chore: assets and codegen
 
@@ -40,7 +40,7 @@ discrepancy: The message says chore, but cmd/tool/main.go adds new user-facing b
 
 + cmd/tool/main.go (new file)
 
-   New entry point; prints a greeting and nothing else.
+  │ New entry point; prints a greeting and nothing else.
 
   1  // Command tool prints a greeting.
   2  package main
@@ -59,7 +59,7 @@ discrepancy: The message says chore, but cmd/tool/main.go adds new user-facing b
   4  """
   5  def old():
   6      return 1
-   (no annotation)
+  (no annotation)
 
 pkg/util/str.go -> pkg/util/strings.go
 
@@ -68,7 +68,7 @@ pkg/util/str.go -> pkg/util/strings.go
   4     -          return strings.ToUpper(s)
       4 +          return strings.ToUpper(strings.TrimSpace(s))
   5   5    }
-   Trims whitespace before uppercasing.
+        │ Trims whitespace before uppercasing.
 
 assets/logo.png
 
@@ -96,4 +96,4 @@ README.md
   2     -  old tagline
       2 +  new tagline
            \ No newline at end of file
-   Tagline only; note the missing trailing newline.
+        │ Tagline only; note the missing trailing newline.

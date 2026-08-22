@@ -103,3 +103,13 @@ One line per judgment call: what was decided, why, what was rejected.
 - 2026-08-21: validate.go's `who = "unstaged"` stderr fallback keeps its wording under
   the patch label. Threading the section label through Options to fix one diagnostic
   string is not worth the plumbing.
+- 2026-08-22: Hunk and file annotations render behind a dim `│` rail and wrap at 80
+  columns rather than the terminal width. The rail marks editorial text as quoted so a
+  wide annotation never reads as diff content, and the cap keeps the measure readable on
+  a wide terminal while diff lines still use the full width. Both the rail and the "(no
+  annotation)" marker indent to the change-marker column, derived from the file's gutter
+  width, so the quoted text lines up with the `+` and `-` instead of running under the
+  line numbers. Added and deleted files print no marker, so they take the column three
+  left of their content, which is where hunkIndent lands relative to a hunk line.
+  Overview, intent, and discrepancy keep plain full-width paragraphs; they already sit
+  under a heading with no diff lines around them to be confused with.

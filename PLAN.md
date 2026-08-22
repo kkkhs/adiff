@@ -64,8 +64,12 @@ requirements, not suggestions.
   fg/bg/attribute state across line boundaries so multi-line tokens (docstrings, block
   comments) stay styled. Both of these were bugs found and fixed in the prototype;
   don't rediscover them.
-- Annotations render in dim italics (`\e[2;3m`), wrapped to terminal width, placed
-  directly beneath the hunk (or hunk segment) they describe.
+- Annotations render in dim italics (`\e[2;3m`) behind a dim `│` block-quote rail,
+  wrapped to the terminal width less the rail and capped at 80 columns, placed directly
+  beneath the hunk (or hunk segment) they describe. The rail sits in the change-marker
+  column, past the line-number gutter, and added or deleted files put it the same three
+  columns left of their content. Overview, commit intent, and the discrepancy line stay
+  unquoted prose at the full width.
 - Brand-new files do not render as a wall of `+` lines: the file heading gets a green
   `+` beside the filename and a `(new file)` note, and the body renders fully
   syntax-highlighted with no markers and no background. Deleted files are symmetric: a

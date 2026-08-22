@@ -1,9 +1,10 @@
 // Package render turns a collected gitdiff.Branch and an optional
 // adiffv1.Walkthrough into an ANSI terminal walkthrough: syntax-highlighted
-// hunks with line-number gutters, dim-italic annotations placed beneath the
-// hunk segments they describe, per-commit headings, and pager, color, and
-// width handling. The full diff structure always renders; the walkthrough
-// only adds editorial text and can never remove content from the output.
+// hunks with line-number gutters, dim-italic annotations quoted behind a
+// vertical rail beneath the hunk segments they describe, per-commit headings,
+// and pager, color, and width handling. The full diff structure always
+// renders; the walkthrough only adds editorial text and can never remove
+// content from the output.
 package render
 
 import (
@@ -12,6 +13,7 @@ import (
 	"io"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	adiffv1 "github.com/willfindlay/adiff/gen/adiff/v1"
 	"github.com/willfindlay/adiff/internal/gitdiff"
@@ -69,6 +71,14 @@ const (
 	bgAddEmph     = "48;5;28"
 	bgDelEmph     = "48;5;88"
 )
+
+// annotationRail prefixes every wrapped annotation line, quoting editorial
+// text so it never reads as diff content.
+const annotationRail = "\u2502"
+
+// maxAnnotationWidth caps the annotation measure. Prose set to the full width
+// of a wide terminal is what makes long annotations hard to read.
+const maxAnnotationWidth = 80
 
 // Write renders branch, with the optional walkthrough wt (nil is fine and is
 // the --annotate=never path), to w. All writer errors surface once, from the
@@ -248,11 +258,11 @@ func (r *renderer) hunks(f *gitdiff.File, fa *adiffv1.FileAnnotation) {
 				r.spans(spans[j], "", false)
 			}
 			if ann, ok := breaks[j+1]; ok {
-				r.annotation(ann)
+				r.annotation(hunkIndent(gw), ann)
 			}
 		}
 		if r.wt != nil && !annotated {
-			r.line("   " + r.styled(sgrDim, "(no annotation)"))
+			r.line(strings.Repeat(" ", hunkIndent(gw)) + r.styled(sgrDim, "(no annotation)"))
 		}
 	}
 }
@@ -261,13 +271,14 @@ func (r *renderer) hunks(f *gitdiff.File, fa *adiffv1.FileAnnotation) {
 // fully highlighted body (dimmed for deletions), single line-number column.
 func (r *renderer) wholeFile(f *gitdiff.File, fa *adiffv1.FileAnnotation) {
 	dim := f.Status == gitdiff.StatusDeleted
+	gw := gutterWidth(f)
+	indent := wholeFileIndent(gw)
 	annotated := false
 	if note := fa.GetNote(); note != "" {
 		r.blank()
-		r.annotation(note)
+		r.annotation(indent, note)
 		annotated = true
 	}
-	gw := gutterWidth(f)
 	lex := lexerFor(f.Path)
 	for i := range f.Hunks {
 		h := &f.Hunks[i]
@@ -289,12 +300,12 @@ func (r *renderer) wholeFile(f *gitdiff.File, fa *adiffv1.FileAnnotation) {
 				r.spans(spans[j], "", dim)
 			}
 			if ann, ok := breaks[j+1]; ok {
-				r.annotation(ann)
+				r.annotation(indent, ann)
 			}
 		}
 	}
 	if r.wt != nil && !annotated {
-		r.line("   " + r.styled(sgrDim, "(no annotation)"))
+		r.line(strings.Repeat(" ", indent) + r.styled(sgrDim, "(no annotation)"))
 	}
 }
 
@@ -309,13 +320,38 @@ func (r *renderer) gutter(gw, oldNo, newNo int) {
 	r.pf("%s ", r.styled(sgrDim, num(oldNo)+" "+num(newNo)))
 }
 
-// annotation writes editorial text in dim italics, wrapped and indented to
-// sit under hunk content.
-func (r *renderer) annotation(text string) {
-	for _, l := range wrap(text, r.width-3) {
-		r.line("   " + r.styled(sgrDimItalic, l))
+// annotation writes editorial text in dim italics behind a block-quote rail,
+// indented by indent columns so the rail clears the line-number gutter and
+// lands in the change-marker column.
+func (r *renderer) annotation(indent int, text string) {
+	prefix := strings.Repeat(" ", indent) + r.styled(sgrDim, annotationRail)
+	for _, l := range wrap(text, r.annotationWidth(indent)) {
+		if l == "" {
+			r.line(prefix)
+			continue
+		}
+		r.line(prefix + " " + r.styled(sgrDimItalic, l))
 	}
 }
+
+// annotationWidth returns the wrapping measure for annotation text, the
+// terminal width less the indent and rail columns, capped for readability.
+func (r *renderer) annotationWidth(indent int) int {
+	w := r.width - indent - utf8.RuneCountInString(annotationRail+" ")
+	if w > maxAnnotationWidth {
+		return maxAnnotationWidth
+	}
+	return w
+}
+
+// hunkIndent is the change-marker column of a hunk line: two line-number
+// columns and their separators, then the marker.
+func hunkIndent(gw int) int { return 2*gw + 2 }
+
+// wholeFileIndent is where an added or deleted file, which prints no change
+// marker, would put one. It keeps the rail the same three columns left of
+// content that hunkIndent puts it.
+func wholeFileIndent(gw int) int { return gw - 1 }
 
 // paragraph writes prose wrapped to the terminal width, optionally styled.
 func (r *renderer) paragraph(text, sgr string) {

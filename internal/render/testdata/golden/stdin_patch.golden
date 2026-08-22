@@ -13,7 +13,7 @@ internal/math/adder.go
  21     -          return a - b - 0
      21 +          return a - b
  22  22    }
-   Subtracting zero was a no-op.
+        │ Subtracting zero was a no-op.
 
 README.md
 
@@ -21,4 +21,4 @@ README.md
   1   1    # adiff
   2     -  old tagline
       2 +  new tagline
-   (no annotation)
+        (no annotation)
