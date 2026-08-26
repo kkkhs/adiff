@@ -290,17 +290,25 @@ Added to scope pre-release with user approval on 2026-08-18.
   (<sha>)", "generating overview..."); without a TTY, one plain stderr line per phase.
   The spinner erases itself before any other stderr note so notes never interleave
   with animation frames.
-- Every backend call's cost comes from the claude envelope's total_cost_usd and is
-  summed across all calls including retries and failures. After annotation one stderr
-  line reports it: "annotation cost: $<amount> (<n> claude call(s))". A cache replay
-  reports $0.00 and says cached. Under subscription auth the figure is the notional
-  API-equivalent cost, not extra dollars billed; the README says so.
+- Every backend call reports its own cost; the claude implementation reads the
+  envelope's total_cost_usd. Costs are summed across all calls including retries and
+  failures. After annotation one stderr line reports it: "annotation cost: $<amount>
+  (<n> <backend> call(s))". A cache replay reports $0.00 and says cached. Under
+  subscription auth the figure is the notional API-equivalent cost, not extra dollars
+  billed; the README says so.
 - Backend.Complete returns the reply text plus the call's cost.
 
 ### Model selection
 
 `--model` passes through to `claude --model` (existing). When the flag is unset,
 `$ADIFF_MODEL` supplies the default. The effective model remains part of cache keys.
+
+### Backend selection
+
+Issue #1 adds `--backend` with `$ADIFF_BACKEND`, defaulting to `claude`. The first
+change only introduces the selection surface and registry; `claude` remains the only
+built-in backend until separate issues add Codex or Gemini implementations. Cache keys
+include backend name as well as model, and cost reporting names the selected backend.
 
 ### PR mode (adiff pr <number>)
 

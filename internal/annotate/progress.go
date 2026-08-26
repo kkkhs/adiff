@@ -27,10 +27,11 @@ var spinnerFrames = []string{"|", "/", "-", "\\"}
 // "adiff: <phase>" line per phase and nothing rewritten.
 //
 // The same struct accumulates cost accounting: every backend call is counted
-// and its total_cost_usd summed, retries and failures included.
+// and its reported cost summed, retries and failures included.
 type progress struct {
 	mu      sync.Mutex
 	w       io.Writer
+	backend string
 	spin    bool
 	phase   string
 	frame   int
@@ -47,8 +48,11 @@ type progress struct {
 // newProgress builds the run's progress reporter and, in spinner mode,
 // starts the animation goroutine. finish must be called before the run
 // returns.
-func newProgress(w io.Writer) *progress {
-	p := &progress{w: w, spin: isStderrTerminal(w), stop: make(chan struct{})}
+func newProgress(w io.Writer, backend string) *progress {
+	if backend == "" {
+		backend = DefaultBackend
+	}
+	p := &progress{w: w, backend: backend, spin: isStderrTerminal(w), stop: make(chan struct{})}
 	if p.spin {
 		p.wg.Add(1)
 		go p.animate()
@@ -157,8 +161,8 @@ func (p *progress) finish() {
 	case p.calls == 0 && p.cached:
 		fmt.Fprintf(p.w, "adiff: annotation cost: $0.0000 (replayed from cache)\n")
 	case p.calls == 1:
-		fmt.Fprintf(p.w, "adiff: annotation cost: $%.4f (1 claude call)\n", p.cost)
+		fmt.Fprintf(p.w, "adiff: annotation cost: $%.4f (1 %s call)\n", p.cost, p.backend)
 	case p.calls > 1:
-		fmt.Fprintf(p.w, "adiff: annotation cost: $%.4f (%d claude calls)\n", p.cost, p.calls)
+		fmt.Fprintf(p.w, "adiff: annotation cost: $%.4f (%d %s calls)\n", p.cost, p.calls, p.backend)
 	}
 }

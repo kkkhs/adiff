@@ -33,6 +33,7 @@ type options struct {
 	// the command line, or "" when neither did.
 	annotateLast string
 	ai           bool
+	backend      string
 	model        string
 	color        string
 	noPager      bool
@@ -71,6 +72,11 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	if opts.model == "" {
 		opts.model = os.Getenv("ADIFF_MODEL")
+	}
+	opts.backend, err = resolveBackend(opts.backend, os.Getenv("ADIFF_BACKEND"))
+	if err != nil {
+		fmt.Fprintf(stderr, "adiff: %v\n", err)
+		return 2
 	}
 
 	colorMode, err := render.ParseColorMode(opts.color)
@@ -238,9 +244,10 @@ func parseOptions(args []string, stderr io.Writer) (options, error) {
 func newFlagSet(opts *options) *pflag.FlagSet {
 	fs := pflag.NewFlagSet("adiff", pflag.ContinueOnError)
 	fs.SortFlags = false
-	fs.StringVar(&opts.annotate, "annotate", "auto", "annotate via Claude: auto, always, or never (default $ADIFF_ANNOTATE)")
+	fs.StringVar(&opts.annotate, "annotate", "auto", "annotate through the selected backend: auto, always, or never (default $ADIFF_ANNOTATE)")
 	fs.BoolVar(&opts.ai, "ai", false, "shorthand for --annotate=always")
-	fs.StringVar(&opts.model, "model", "", "model to pass through to claude --model (default $ADIFF_MODEL)")
+	fs.StringVar(&opts.backend, "backend", "", "annotation backend to use (default $ADIFF_BACKEND or claude)")
+	fs.StringVar(&opts.model, "model", "", "model to pass through to the annotation backend (default $ADIFF_MODEL)")
 	fs.StringVar(&opts.color, "color", "auto", "colorize output: auto, always, or never")
 	fs.BoolVar(&opts.noPager, "no-pager", false, "do not pipe output through a pager")
 	fs.BoolVar(&opts.refresh, "refresh", false, "re-annotate even when a cached walkthrough exists")
@@ -360,6 +367,24 @@ func resolveAnnotate(annotateFlag, last, env string) (string, error) {
 	return "", nil
 }
 
+// resolveBackend picks the annotation backend from the flag, environment, or
+// the built-in default.
+func resolveBackend(flag, env string) (string, error) {
+	backend := flag
+	who := "--backend value"
+	if backend == "" {
+		backend = env
+		who = "$ADIFF_BACKEND value"
+	}
+	if backend == "" {
+		return annotate.DefaultBackend, nil
+	}
+	if !annotate.IsSupportedBackend(backend) {
+		return "", fmt.Errorf("invalid %s %q (want one of: %s)", who, backend, strings.Join(annotate.SupportedBackends(), ", "))
+	}
+	return backend, nil
+}
+
 // validAnnotate accepts the three modes and names who supplied a bad one.
 func validAnnotate(mode, who string) (string, error) {
 	switch mode {
@@ -381,8 +406,8 @@ func nothingToShow(stderr io.Writer, opts options, format string, args ...any) i
 	return 1
 }
 
-// runAnnotation decides whether to call Claude and does so. attempted reports
-// whether an annotation run actually happened, so the caller can distinguish
+// runAnnotation decides whether to call the annotation backend. attempted
+// reports whether an annotation run actually happened, so the caller can distinguish
 // "skipped on purpose" (no banner) from "attempted and failed" (banner).
 func runAnnotation(branch *gitdiff.Branch, opts options, stderr io.Writer) (wt *adiffv1.Walkthrough, attempted bool) {
 	switch opts.annotate {
@@ -395,9 +420,11 @@ func runAnnotation(branch *gitdiff.Branch, opts options, stderr io.Writer) (wt *
 		}
 	}
 	wt, err := annotate.Run(context.Background(), branch, annotate.Options{
-		Model:   opts.model,
-		Refresh: opts.refresh,
-		Jobs:    opts.jobs,
+		BackendName: opts.backend,
+		Model:       opts.model,
+		Refresh:     opts.refresh,
+		Jobs:        opts.jobs,
+		Stderr:      stderr,
 	})
 	if err != nil {
 		fmt.Fprintf(stderr, "adiff: annotation failed: %v\n", err)

@@ -50,8 +50,8 @@ To build from a checkout instead:
 make build        # go build -o adiff ./cmd/adiff
 ```
 
-adiff shells out to `git` for diff collection and to the `claude` CLI for annotation, so
-both should be on PATH; only `git` is required when annotation is off. PR mode
+adiff shells out to `git` for diff collection and to the selected annotation backend
+(currently `claude`), so both should be on PATH; only `git` is required when annotation is off. PR mode
 additionally needs the `gh` CLI.
 
 ## Usage
@@ -94,9 +94,10 @@ walkthrough title uses the PR's branch names and notes the PR number.
 
 | Flag | Default | Meaning |
 |------|---------|---------|
-| `--annotate` | `auto` (`never` for `-`) | Annotate via Claude: `auto`, `always`, or `never` |
+| `--annotate` | `auto` (`never` for `-`) | Annotate through the selected backend: `auto`, `always`, or `never` |
 | `--ai` | `false` | Shorthand for `--annotate=always` |
-| `--model` | `$ADIFF_MODEL` | Model passed through to `claude --model` |
+| `--backend` | `$ADIFF_BACKEND` or `claude` | Annotation backend to use |
+| `--model` | `$ADIFF_MODEL` | Model passed through to the annotation backend |
 | `--color` | `auto` | Colorize output: `auto`, `always`, or `never` |
 | `--no-pager` | `false` | Do not pipe output through a pager |
 | `--refresh` | `false` | Re-annotate even when a cached walkthrough exists |
@@ -141,12 +142,13 @@ killed mid-run. When auto skips for this reason, adiff prints one stderr line sa
 and naming `--ai` to force. Color and paging follow the same TTY detection,
 so agent-invoked runs get plain, uncolored, unpaged text by default.
 
-`--annotate=always` forces the Claude call even without a TTY (nested `claude -p` from
-inside a Claude Code session works; it is a child process with its own auth).
+`--annotate=always` forces the backend call even without a TTY (nested `claude -p` from
+inside a Claude Code session works for the default backend; it is a child process with
+its own auth).
 `--annotate=never` skips the call entirely, which is also the fast path for rendering
 development.
 
-Annotation failure is never fatal. If the Claude call fails or returns something that
+Annotation failure is never fatal. If the backend call fails or returns something that
 does not parse after one retry, adiff renders the full unannotated walkthrough anyway
 with a warning banner at the top. Hunks the model failed to annotate still render.
 
@@ -186,13 +188,24 @@ flags do not apply, since no git command runs. Three inputs are unsupported: `--
 decoration (its prefixes hide the headers, so nothing parses), a custom `--format=`, and
 the combined diffs `git show` emits for a merge, which are dropped rather than rendered.
 
+## Annotation backend
+
+`--backend` selects the annotation backend. It currently accepts `claude`, which shells
+out to `claude -p --output-format json`. When the flag is unset, `$ADIFF_BACKEND`
+supplies the default; when neither is set, adiff uses `claude`.
+
+Backend support lives behind `internal/annotate.Backend`. A new backend should follow
+the `claudeBackend` shape in `internal/annotate/backend.go` and the stub-binary tests in
+`internal/annotate/stub_test.go`: prompt in, raw reply text out, cost if the harness
+reports one, context deadline honored, and no tests invoking a real harness binary.
+
 ## Model selection
 
-`--model` passes straight through to `claude --model`; when the flag is unset,
-`$ADIFF_MODEL` supplies the default, and when neither is set the claude CLI picks its
-own default. The flag always wins over the environment. The effective model is part of
-every cache key, so switching models re-annotates rather than replaying a walkthrough
-written by a different model.
+`--model` passes straight through to the selected backend; when the flag is unset,
+`$ADIFF_MODEL` supplies the default, and when neither is set the backend picks its own
+default. The flag always wins over the environment. The effective backend and model are
+part of every cache key, so switching either re-annotates rather than replaying a
+walkthrough written by a different harness or model.
 
 ## Progress and cost
 
@@ -202,8 +215,8 @@ k/N, generating the overview), and without a TTY each phase prints as one plain 
 instead. The spinner erases itself before any other stderr note, so warnings never
 interleave with animation frames.
 
-After annotation, one stderr line totals the spend across every claude call, retries
-and failures included, taken from each call's reported `total_cost_usd`:
+After annotation, one stderr line totals the spend across every backend call, retries
+and failures included, taken from each call's reported cost:
 
 ```
 adiff: annotation cost: $0.0312 (3 claude calls)
@@ -224,11 +237,12 @@ billed; it exists to show what a run would cost at API prices.
 ## Caching
 
 Validated annotations are cached so re-running adiff on an unchanged diff never spends a
-model call. The cache lives in `os.UserCacheDir()/adiff` (typically
+backend call. The cache lives in `os.UserCacheDir()/adiff` (typically
 `~/.cache/adiff` on Linux), overridable with `$ADIFF_CACHE_DIR`. Two kinds of entries
 are kept: an exact-match entry for the whole run, keyed by a hash of the annotation
-request, the model, and a prompt-schema version; and one entry per commit, keyed by the
-commit's patch content rather than its SHA, so an unmodified commit survives a rebase.
+request, backend, model, and a prompt-schema version; and one entry per commit, keyed
+by the commit's patch content rather than its SHA, so an unmodified commit survives a
+rebase.
 Extending a branch by a commit re-annotates only the new commit and regenerates the
 branch overview. `--refresh` skips all cache reads (writes still happen). Entries older
 than 30 days are pruned opportunistically, and cache writes are best-effort: a failed

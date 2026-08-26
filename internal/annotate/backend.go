@@ -10,14 +10,45 @@ import (
 	"time"
 )
 
+// DefaultBackend is the annotation backend used when the caller does not
+// choose one explicitly.
+const DefaultBackend = "claude"
+
+// SupportedBackends returns the backend names accepted by the built-in
+// registry.
+func SupportedBackends() []string {
+	return []string{DefaultBackend}
+}
+
+// IsSupportedBackend reports whether name is a built-in annotation backend.
+func IsSupportedBackend(name string) bool {
+	_, err := newBackend(name, "", "", 0)
+	return err == nil
+}
+
+func newBackend(name, binary, model string, timeout time.Duration) (Backend, error) {
+	if name == "" {
+		name = DefaultBackend
+	}
+	switch name {
+	case DefaultBackend:
+		if binary == "" {
+			binary = "claude"
+		}
+		return &claudeBackend{binary: binary, model: model, timeout: timeout}, nil
+	default:
+		return nil, fmt.Errorf("unsupported annotation backend %q (supported: %s)", name, strings.Join(SupportedBackends(), ", "))
+	}
+}
+
 // Result is one backend call's outcome: the reply text plus what the call
 // cost. Cost is reported even alongside an error when the transport got far
 // enough to price the call (a failed call may still have been paid for).
 type Result struct {
 	// Text is the raw reply, without any transport envelope.
 	Text string
-	// CostUSD is the call's cost in US dollars, from the claude envelope's
-	// total_cost_usd. Zero when the backend could not report one.
+	// CostUSD is the call's cost in US dollars. Zero when the backend could
+	// not report one.
 	CostUSD float64
 }
 

@@ -1,7 +1,7 @@
 // Package annotate obtains the editorial layer for a collected branch: it
-// builds an adiff.v1 AnnotationRequest from the gitdiff model, invokes Claude
-// (claude -p, headless) behind a small Backend interface, parses the reply
-// with strict protojson, validates it against the request, and caches
+// builds an adiff.v1 AnnotationRequest from the gitdiff model, invokes the
+// selected annotation backend behind a small Backend interface, parses the
+// reply with strict protojson, validates it against the request, and caches
 // validated results so unchanged diffs never spend a model call.
 //
 // Annotation failure is never fatal: after one retry, Run returns a nil
@@ -43,8 +43,10 @@ const defaultJobs = 4
 
 // Options configures Run.
 type Options struct {
-	// Model is passed through to `claude --model`. Empty means the CLI's
-	// default model.
+	// BackendName selects the annotation backend. Empty means DefaultBackend.
+	BackendName string
+	// Model is passed through to the selected backend. Empty means that
+	// backend's default model.
 	Model string
 	// Timeout bounds each backend invocation. Zero means DefaultTimeout.
 	Timeout time.Duration
@@ -59,10 +61,10 @@ type Options struct {
 	// attached to a terminal; any other writer (a test buffer, a pipe) gets
 	// one plain line per phase instead, so tests always see plain mode.
 	Stderr io.Writer
-	// Binary is the claude executable name or path. Empty means "claude",
-	// resolved via PATH.
+	// Binary is the selected backend's executable name or path. Empty means
+	// the backend's default binary resolved via PATH.
 	Binary string
-	// Backend overrides the claude CLI backend, for tests or alternative
+	// Backend overrides the selected backend, for tests or alternative
 	// implementations.
 	Backend Backend
 	// Jobs bounds how many annotation requests the per-commit path runs
@@ -77,18 +79,22 @@ type Options struct {
 	prog *progress
 }
 
-func (o *Options) applyDefaults() {
+func (o *Options) applyDefaults() error {
 	if o.Stderr == nil {
 		o.Stderr = os.Stderr
 	}
 	if o.Timeout <= 0 {
 		o.Timeout = DefaultTimeout
 	}
-	if o.Binary == "" {
-		o.Binary = "claude"
+	if o.BackendName == "" {
+		o.BackendName = DefaultBackend
 	}
 	if o.Backend == nil {
-		o.Backend = &claudeBackend{binary: o.Binary, model: o.Model, timeout: o.Timeout}
+		backend, err := newBackend(o.BackendName, o.Binary, o.Model, o.Timeout)
+		if err != nil {
+			return err
+		}
+		o.Backend = backend
 	}
 	if o.Jobs == 0 {
 		o.Jobs = defaultJobs
@@ -96,8 +102,9 @@ func (o *Options) applyDefaults() {
 		o.Jobs = 1
 	}
 	if o.prog == nil {
-		o.prog = newProgress(o.Stderr)
+		o.prog = newProgress(o.Stderr, o.BackendName)
 	}
+	return nil
 }
 
 // notef writes one prefixed note line to the configured stderr, routed
@@ -113,7 +120,9 @@ func (o *Options) notef(format string, args ...any) {
 // Run annotates the branch. It returns (nil, nil) when annotation failed
 // after the retry; the caller then renders unannotated with a warning banner.
 func Run(ctx context.Context, branch *gitdiff.Branch, opts Options) (*adiffv1.Walkthrough, error) {
-	opts.applyDefaults()
+	if err := opts.applyDefaults(); err != nil {
+		return nil, err
+	}
 	defer opts.prog.finish()
 	req := buildRequest(branch)
 

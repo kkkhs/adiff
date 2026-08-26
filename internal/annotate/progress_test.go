@@ -84,6 +84,22 @@ func TestCostSummedAcrossRetry(t *testing.T) {
 	}
 }
 
+func TestCostLineNamesSelectedBackend(t *testing.T) {
+	backend := &fixedBackend{text: validWalkthrough, cost: 0.07}
+	opts, stderr := runOpts(t)
+	opts.BackendName = "codex"
+	opts.Backend = backend
+
+	w, err := Run(context.Background(), testBranch(), opts)
+	if err != nil || w == nil {
+		t.Fatalf("Run = (%v, %v), want walkthrough", w, err)
+	}
+
+	if !strings.Contains(stderr.String(), "adiff: annotation cost: $0.0700 (1 codex call)\n") {
+		t.Errorf("stderr missing backend-named cost line:\n%s", stderr.String())
+	}
+}
+
 func TestCachedReplayCostLine(t *testing.T) {
 	cacheDir := t.TempDir()
 	s := newStub(t, envelope(validWalkthrough))

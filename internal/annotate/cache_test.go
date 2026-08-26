@@ -45,6 +45,43 @@ func TestCacheExactHit(t *testing.T) {
 	}
 }
 
+func TestCacheKeysIncludeBackend(t *testing.T) {
+	cacheDir := t.TempDir()
+
+	firstBackend := &fixedBackend{text: validWalkthrough, cost: 0.01}
+	opts, _ := runOptsWithCache(t, cacheDir)
+	opts.BackendName = "claude"
+	opts.Backend = firstBackend
+	if w, err := Run(context.Background(), testBranch(), opts); err != nil || w == nil {
+		t.Fatalf("first Run = (%v, %v), want walkthrough", w, err)
+	}
+	if firstBackend.calls != 1 {
+		t.Fatalf("first backend calls = %d, want 1", firstBackend.calls)
+	}
+
+	secondBackend := &fixedBackend{text: validWalkthrough, cost: 0.01}
+	opts2, _ := runOptsWithCache(t, cacheDir)
+	opts2.BackendName = "codex"
+	opts2.Backend = secondBackend
+	if w, err := Run(context.Background(), testBranch(), opts2); err != nil || w == nil {
+		t.Fatalf("second Run = (%v, %v), want walkthrough", w, err)
+	}
+	if secondBackend.calls != 1 {
+		t.Fatalf("second backend calls = %d, want 1 because backend identities do not share cache", secondBackend.calls)
+	}
+
+	thirdBackend := &fixedBackend{text: validWalkthrough, cost: 0.01}
+	opts3, _ := runOptsWithCache(t, cacheDir)
+	opts3.BackendName = "claude"
+	opts3.Backend = thirdBackend
+	if w, err := Run(context.Background(), testBranch(), opts3); err != nil || w == nil {
+		t.Fatalf("third Run = (%v, %v), want walkthrough", w, err)
+	}
+	if thirdBackend.calls != 0 {
+		t.Fatalf("third backend calls = %d, want cached replay for original backend", thirdBackend.calls)
+	}
+}
+
 func TestCacheIncrementalNewCommit(t *testing.T) {
 	cacheDir := t.TempDir()
 	s := newStub(t, envelope(validWalkthrough))

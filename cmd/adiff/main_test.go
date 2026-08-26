@@ -88,6 +88,11 @@ func TestParseOptionsModes(t *testing.T) {
 			wantErr: "invalid --jobs value -1",
 		},
 		{
+			name: "backend flag",
+			args: []string{"--backend=claude"},
+			want: options{annotate: "auto", backend: "claude", color: "auto"},
+		},
+		{
 			name:    "single-dash long flag",
 			args:    []string{"-annotate=never"},
 			wantErr: "write --annotate with two dashes",
@@ -367,6 +372,38 @@ func TestResolveAnnotate(t *testing.T) {
 	}
 }
 
+func TestResolveBackend(t *testing.T) {
+	tests := []struct {
+		name      string
+		flag, env string
+		want      string
+		wantErr   string
+	}{
+		{name: "default", want: "claude"},
+		{name: "environment", env: "claude", want: "claude"},
+		{name: "flag beats environment", flag: "claude", env: "bogus", want: "claude"},
+		{name: "invalid environment", env: "codex", wantErr: "$ADIFF_BACKEND"},
+		{name: "invalid flag", flag: "codex", wantErr: "--backend value"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := resolveBackend(tt.flag, tt.env)
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("err = %v, want it to name %s", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != tt.want {
+				t.Errorf("resolveBackend(%q, %q) = %q, want %q", tt.flag, tt.env, got, tt.want)
+			}
+		})
+	}
+}
+
 // TestRunAnnotateEnvExitCode checks that a bad $ADIFF_ANNOTATE stops the run
 // with the same exit code an invalid --annotate gets, before any git command.
 func TestRunAnnotateEnvExitCode(t *testing.T) {
@@ -376,6 +413,19 @@ func TestRunAnnotateEnvExitCode(t *testing.T) {
 		t.Errorf("run = %d, want 2 (stderr: %s)", code, stderr.String())
 	}
 	if !strings.Contains(stderr.String(), "ADIFF_ANNOTATE") {
+		t.Errorf("stderr = %q, want it to name the environment variable", stderr.String())
+	}
+}
+
+// TestRunBackendEnvExitCode checks that a bad $ADIFF_BACKEND stops the run
+// before any git command.
+func TestRunBackendEnvExitCode(t *testing.T) {
+	t.Setenv("ADIFF_BACKEND", "codex")
+	var stdout, stderr bytes.Buffer
+	if code := run(nil, strings.NewReader(""), &stdout, &stderr); code != 2 {
+		t.Errorf("run = %d, want 2 (stderr: %s)", code, stderr.String())
+	}
+	if !strings.Contains(stderr.String(), "ADIFF_BACKEND") {
 		t.Errorf("stderr = %q, want it to name the environment variable", stderr.String())
 	}
 }

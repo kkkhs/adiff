@@ -62,6 +62,10 @@ v0.3.0 (2026-08-21):
 - [x] 45. test(cmd): stdin mode dispatch (cb165a9)
 - [x] 46. docs: README for v0.3.0 (41e7400)
 
+Issue #1 (2026-08-26):
+
+- [x] 47. feat(annotate): pluggable backend selection
+
 Wave 1 (parallel, disjoint): agent R owns internal/render (23+24); agent P owns
 internal/annotate (25+26). Wave 2 (serial, main.go): agent W owns cmd/adiff and
 README.md (27+28).
@@ -323,6 +327,29 @@ zeroes when unset, so a configured diff.context survives; the combined-diff
 filter was confirmed to have teeth by parsing the same input through parseDiff
 directly, where gen.go's paths get rewritten to f.txt; the stdin golden was
 generated with -update scoped to its own test and no existing golden moved.
+
+### Issue #1 backend selection (verified 2026-08-26)
+
+```
+$ make test                                   all packages ok (Git 2.30.2 on PATH)
+$ make lint                                   0 issues (golangci-lint v2.12.0)
+$ make build                                  exit 0
+$ go vet ./...                                exit 0
+$ test -z "$(gofmt -l cmd internal proto)"    true
+$ go run github.com/bufbuild/buf/cmd/buf@v1.72.0 lint   exit 0
+$ make generate && git diff --exit-code gen/ proto/     clean
+```
+
+Real backend transcript for `./adiff - --ai --backend=claude --no-pager
+--color=never` over a one-file stdin patch:
+
+```
+adiff: annotating branch...
+adiff: annotation cost: $0.1592 (1 claude call)
+Annotated diff: standard input (patch)
+This patch adds a small greeting function in hello.go, providing a default
+greeting for an empty name and a personalized greeting otherwise.
+```
 
 ### Tasks 2+3 review note
 

@@ -348,7 +348,9 @@ func TestJobsNormalization(t *testing.T) {
 		{8, 8},
 	} {
 		o := Options{Stderr: &bytes.Buffer{}, Jobs: tc.in}
-		o.applyDefaults()
+		if err := o.applyDefaults(); err != nil {
+			t.Fatalf("applyDefaults: %v", err)
+		}
 		if o.Jobs != tc.want {
 			t.Errorf("Jobs %d normalizes to %d, want %d", tc.in, o.Jobs, tc.want)
 		}

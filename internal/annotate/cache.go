@@ -27,12 +27,12 @@ const cacheMaxAge = 30 * 24 * time.Hour
 // Layout: one JSON file per entry in a single directory.
 //
 //	exact-<sha256>.json   whole-run entry; key hashes the protojson
-//	                      AnnotationRequest, the model, and the
+//	                      AnnotationRequest, backend name, model, and
 //	                      prompt-schema version
 //	commit-<sha256>.json  one CommitAnnotation; key hashes the commit's
 //	                      patch content (its CommitInput with short_sha
-//	                      cleared), the model, and the version, so an
-//	                      unmodified commit survives rebase
+//	                      cleared), backend name, model, and the version,
+//	                      so an unmodified commit survives rebase
 type cache struct {
 	dir string
 }
@@ -67,13 +67,13 @@ func openCache(opts *Options) *cache {
 	return &cache{dir: dir}
 }
 
-// exactHit replays the whole-run entry for this exact request, model, and
-// schema version. A hit costs no Claude call.
+// exactHit replays the whole-run entry for this exact request, backend, model,
+// and schema version. A hit costs no backend call.
 func (c *cache) exactHit(req *adiffv1.AnnotationRequest, opts *Options) *adiffv1.Walkthrough {
 	if c == nil || opts.Refresh {
 		return nil
 	}
-	key, err := exactKey(req, opts.Model)
+	key, err := exactKey(req, opts.BackendName, opts.Model)
 	if err != nil {
 		return nil
 	}
@@ -98,7 +98,7 @@ func (c *cache) commitHits(req *adiffv1.AnnotationRequest, opts *Options) map[in
 	}
 	hits := make(map[int]*adiffv1.CommitAnnotation)
 	for i, ci := range req.GetCommits() {
-		if ca := c.readCommit(ci, opts.Model); ca != nil {
+		if ca := c.readCommit(ci, opts.BackendName, opts.Model); ca != nil {
 			// The entry may predate a rebase; the annotation belongs to
 			// whatever SHA the same patch has now.
 			ca.ShortSha = ci.GetShortSha()
@@ -106,7 +106,7 @@ func (c *cache) commitHits(req *adiffv1.AnnotationRequest, opts *Options) map[in
 		}
 	}
 	if u := req.GetUnstaged(); u != nil {
-		if ca := c.readCommit(u, opts.Model); ca != nil {
+		if ca := c.readCommit(u, opts.BackendName, opts.Model); ca != nil {
 			ca.ShortSha = ""
 			hits[-1] = ca
 		}
@@ -118,8 +118,8 @@ func (c *cache) commitHits(req *adiffv1.AnnotationRequest, opts *Options) map[in
 	return hits
 }
 
-func (c *cache) readCommit(ci *adiffv1.CommitInput, model string) *adiffv1.CommitAnnotation {
-	key, err := commitKey(ci, model)
+func (c *cache) readCommit(ci *adiffv1.CommitInput, backendName, model string) *adiffv1.CommitAnnotation {
+	key, err := commitKey(ci, backendName, model)
 	if err != nil {
 		return nil
 	}
@@ -180,7 +180,7 @@ func (c *cache) store(req *adiffv1.AnnotationRequest, w *adiffv1.Walkthrough, co
 	}
 
 	if complete {
-		key, err := exactKey(req, opts.Model)
+		key, err := exactKey(req, opts.BackendName, opts.Model)
 		if err == nil {
 			raw, jerr := stableJSON(w)
 			if jerr == nil {
@@ -192,7 +192,7 @@ func (c *cache) store(req *adiffv1.AnnotationRequest, w *adiffv1.Walkthrough, co
 }
 
 func (c *cache) writeCommit(ci *adiffv1.CommitInput, ca *adiffv1.CommitAnnotation, opts *Options) {
-	key, err := commitKey(ci, opts.Model)
+	key, err := commitKey(ci, opts.BackendName, opts.Model)
 	if err != nil {
 		return
 	}
@@ -239,20 +239,20 @@ func (c *cache) prune() {
 }
 
 // exactKey hashes the exact request identity: protojson request bytes, the
-// model, and the prompt-schema version.
-func exactKey(req *adiffv1.AnnotationRequest, model string) (string, error) {
+// backend name, model, and prompt-schema version.
+func exactKey(req *adiffv1.AnnotationRequest, backendName, model string) (string, error) {
 	raw, err := stableJSON(req)
 	if err != nil {
 		return "", err
 	}
-	return hashKey(raw, model), nil
+	return hashKey(raw, backendName, model), nil
 }
 
 // commitKey hashes a commit's patch content: its CommitInput with the SHA
-// cleared, so the key follows the patch across rebases, plus the model and
-// version. The unstaged pseudo-commit's short_sha is already empty, which
-// makes this exactly a hash of its diff bytes.
-func commitKey(ci *adiffv1.CommitInput, model string) (string, error) {
+// cleared, so the key follows the patch across rebases, plus the backend
+// name, model and version. The unstaged pseudo-commit's short_sha is already
+// empty, which makes this exactly a hash of its diff bytes.
+func commitKey(ci *adiffv1.CommitInput, backendName, model string) (string, error) {
 	clone, ok := protolib.Clone(ci).(*adiffv1.CommitInput)
 	if !ok {
 		return "", fmt.Errorf("cloning CommitInput")
@@ -262,12 +262,14 @@ func commitKey(ci *adiffv1.CommitInput, model string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return hashKey(raw, model), nil
+	return hashKey(raw, backendName, model), nil
 }
 
-func hashKey(raw []byte, model string) string {
+func hashKey(raw []byte, backendName, model string) string {
 	h := sha256.New()
 	h.Write(raw)
+	h.Write([]byte{0})
+	h.Write([]byte(backendName))
 	h.Write([]byte{0})
 	h.Write([]byte(model))
 	h.Write([]byte{0})

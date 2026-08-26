@@ -113,3 +113,7 @@ One line per judgment call: what was decided, why, what was rejected.
   left of their content, which is where hunkIndent lands relative to a hunk line.
   Overview, intent, and discrepancy keep plain full-width paragraphs; they already sit
   under a heading with no diff lines around them to be confused with.
+- 2026-08-26: Backend selection starts with a registry containing only `claude`.
+  Rejected accepting arbitrary backend names from the CLI before implementations exist:
+  explicit rejection catches typos, while tests can still inject a custom `Backend` with
+  a custom `BackendName` to prove cache and cost isolation.

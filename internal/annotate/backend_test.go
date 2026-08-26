@@ -10,6 +10,17 @@ import (
 	"github.com/willfindlay/adiff/internal/gitdiff"
 )
 
+type fixedBackend struct {
+	text  string
+	cost  float64
+	calls int
+}
+
+func (b *fixedBackend) Complete(context.Context, string) (Result, error) {
+	b.calls++
+	return Result{Text: b.text, CostUSD: b.cost}, nil
+}
+
 // runOpts returns Options wired for tests: captured stderr and a throwaway
 // cache directory so nothing touches the real user cache.
 func runOpts(t *testing.T) (Options, *bytes.Buffer) {
@@ -58,6 +69,19 @@ func TestRunValidWalkthrough(t *testing.T) {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("prompt missing %q", want)
 		}
+	}
+}
+
+func TestUnsupportedBuiltInBackend(t *testing.T) {
+	opts, _ := runOpts(t)
+	opts.BackendName = "codex"
+
+	w, err := Run(context.Background(), testBranch(), opts)
+	if err == nil || !strings.Contains(err.Error(), `unsupported annotation backend "codex"`) {
+		t.Fatalf("Run err = %v, want unsupported backend", err)
+	}
+	if w != nil {
+		t.Fatalf("Run returned walkthrough %v, want nil", w)
 	}
 }
 
